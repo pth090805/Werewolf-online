@@ -1,0 +1,1069 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import type {
+  ChatChannel,
+  ChatMessage,
+  GameEvent,
+  GamePhase,
+  PlayerRole,
+  RoomSnapshot,
+  RoleCounts,
+  RolePreset,
+  RoomRules,
+} from "@werewolf/shared";
+import type { Server, Socket } from "socket.io";
+import {
+  areNightActionsComplete,
+  currentWolfVictim,
+  determineWinner,
+  resolveDeathEffects,
+  assignPlayerRoles,
+} from "./engine.js";
+import {
+  DEFAULT_ROOM_RULES,
+  defaultRoleCounts,
+  isRolePreset,
+  rolePresetCounts,
+  validateCapacity,
+  validateRoleCounts,
+} from "./roles.js";
+import type {
+  DeathContinuation,
+  PendingDeath,
+  Player,
+  ResumablePhase,
+  Room,
+  WitchAction,
+} from "./model.js";
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const PHASE_DURATION_MS: Partial<Record<GamePhase, number>> = {
+  night: 60_000,
+  day: 300_000,
+  vote: 30_000,
+  hunter: 30_000,
+};
+const WITCH_ACTION_EMPTY: WitchAction = { save: false, poisonTargetId: null };
+
+export interface RoomClock {
+  now(): number;
+  setTimeout(callback: () => void, delayMs: number): ReturnType<typeof setTimeout>;
+  clearTimeout(timer: ReturnType<typeof setTimeout>): void;
+}
+
+const systemClock: RoomClock = {
+  now: () => Date.now(),
+  setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
+  clearTimeout: (timer) => clearTimeout(timer),
+};
+
+function makeRoomCode(): string {
+  const bytes = randomBytes(6);
+  return Array.from(bytes, (byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length]).join("");
+}
+
+function sameRoleCounts(left: RoleCounts, right: RoleCounts): boolean {
+  return (Object.keys(left) as (keyof RoleCounts)[]).every((role) => left[role] === right[role]);
+}
+
+function isRoomRules(value: unknown): value is RoomRules {
+  if (!value || typeof value !== "object") return false;
+  const rules = value as Record<string, unknown>;
+  return (
+    typeof rules.witchCanUseBothPotions === "boolean" &&
+    typeof rules.cupidCanChooseSelf === "boolean" &&
+    typeof rules.hunterMaySkipShot === "boolean"
+  );
+}
+
+function isResumablePhase(phase: GamePhase): phase is ResumablePhase {
+  return phase === "night" || phase === "day" || phase === "vote";
+}
+
+function makePlayer(socket: Socket, displayName: string, token: string): Player {
+  return {
+    id: randomUUID(),
+    socketId: socket.id,
+    token,
+    displayName,
+    avatar: displayName.trim().charAt(0).toUpperCase() || "?",
+    online: true,
+    ready: false,
+    role: null,
+    alive: true,
+    witchHealAvailable: false,
+    witchPoisonAvailable: false,
+    hunterShotUsed: false,
+    hunterShotPending: false,
+    returnedAfterGame: false,
+  };
+}
+
+export class RoomManager {
+  private readonly rooms = new Map<string, Room>();
+  private readonly playerRooms = new Map<string, string>();
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  constructor(private readonly io: Server, private readonly clock: RoomClock = systemClock) {}
+
+  create(socket: Socket, displayName: unknown, capacity: unknown, roomName: unknown) {
+    if (this.findPlayer(socket)) return { ok: false as const, error: "Rời phòng hiện tại trước khi tạo phòng mới." };
+    const capacityErrors = validateCapacity(capacity);
+    if (capacityErrors.length) return { ok: false as const, error: capacityErrors[0] };
+    const roomCapacity = capacity as number;
+    if (typeof displayName !== "string" || !this.validDisplayName(displayName)) {
+      return { ok: false as const, error: "Tên hiển thị phải có từ 2 đến 24 ký tự." };
+    }
+
+    let code = makeRoomCode();
+    while (this.rooms.has(code)) code = makeRoomCode();
+    const token = randomBytes(24).toString("base64url");
+    const player = makePlayer(socket, displayName.trim(), token);
+    const room: Room = {
+      code,
+      name: (typeof roomName === "string" ? roomName.trim().slice(0, 40) : "") || `Phòng ${code}`,
+      capacity: roomCapacity,
+      hostPlayerId: player.id,
+      players: new Map([[player.id, player]]),
+      phase: "lobby",
+      day: 0,
+      rolePreset: "basic",
+      roleCounts: defaultRoleCounts(roomCapacity),
+      rules: { ...DEFAULT_ROOM_RULES },
+      messages: [],
+      events: [],
+      nightActions: new Map(),
+      witchActions: new Map(),
+      votes: new Map(),
+      wolfVictimPlayerId: null,
+      lastWolfVictimPlayerId: null,
+      lovers: null,
+      loversAreDifferentTeams: false,
+      deathQueue: [],
+      hunterQueue: [],
+      activeHunterPlayerId: null,
+      deathContinuation: null,
+      resumePhase: null,
+      resumeRemainingMs: null,
+      returnedPlayerIds: new Set(),
+      phaseEndsAt: null,
+      winner: null,
+      timer: null,
+    };
+
+    this.rooms.set(code, room);
+    this.attachPlayer(socket, room, player);
+    return {
+      ok: true as const,
+      value: { room: this.snapshot(room, player), token, playerId: player.id },
+    };
+  }
+
+  join(socket: Socket, codeInput: unknown, displayName: unknown) {
+    if (this.findPlayer(socket)) return { ok: false as const, error: "Rời phòng hiện tại trước khi tham gia phòng khác." };
+    if (typeof codeInput !== "string" || typeof displayName !== "string") {
+      return { ok: false as const, error: "Thông tin tham gia phòng không hợp lệ." };
+    }
+    const code = codeInput.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) return { ok: false as const, error: "Không tìm thấy phòng với mã này." };
+    if (room.phase !== "lobby") return { ok: false as const, error: "Ván chơi đã bắt đầu." };
+    if (room.players.size >= room.capacity) {
+      return { ok: false as const, error: "Phòng đã đủ số người chơi." };
+    }
+    if (!this.validDisplayName(displayName)) {
+      return { ok: false as const, error: "Tên hiển thị phải có từ 2 đến 24 ký tự." };
+    }
+    if (
+      [...room.players.values()].some(
+        (player) => player.displayName.toLocaleLowerCase() === displayName.trim().toLocaleLowerCase(),
+      )
+    ) {
+      return { ok: false as const, error: "Tên này đã được sử dụng trong phòng." };
+    }
+
+    const token = randomBytes(24).toString("base64url");
+    const player = makePlayer(socket, displayName.trim(), token);
+    room.players.set(player.id, player);
+    this.attachPlayer(socket, room, player);
+    this.addEvent(room, `${player.displayName} đã tham gia phòng.`);
+    this.broadcastRoom(room);
+    return {
+      ok: true as const,
+      value: { room: this.snapshot(room, player), token, playerId: player.id },
+    };
+  }
+
+  resume(socket: Socket, codeInput: unknown, token: unknown) {
+    if (typeof codeInput !== "string" || typeof token !== "string") {
+      return { ok: false as const, error: "Phiên chơi không còn hợp lệ." };
+    }
+    const code = codeInput.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) return { ok: false as const, error: "Phòng chơi không còn tồn tại." };
+    const player = room && [...room.players.values()].find((candidate) => candidate.token === token);
+    if (!player) return { ok: false as const, error: "Phiên chơi không còn hợp lệ." };
+
+    if (player.online && player.socketId !== socket.id) {
+      const oldSocket = this.io.sockets.sockets.get(player.socketId);
+      if (oldSocket) {
+        this.playerRooms.delete(oldSocket.id);
+        oldSocket.data.roomCode = undefined;
+        oldSocket.data.playerId = undefined;
+        oldSocket.disconnect(true);
+      }
+    }
+    player.socketId = socket.id;
+    player.online = true;
+    this.attachPlayer(socket, room, player);
+    this.addEvent(room, `${player.displayName} đã kết nối lại.`);
+    this.broadcastRoom(room);
+    return {
+      ok: true as const,
+      value: { room: this.snapshot(room, player), playerId: player.id },
+    };
+  }
+
+  setReady(socket: Socket, ready: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    if (found.room.phase !== "lobby") return this.failure("Không thể đổi trạng thái sẵn sàng lúc này.");
+    if (typeof ready !== "boolean") return this.failure("Trạng thái sẵn sàng không hợp lệ.");
+    found.player.ready = ready;
+    this.broadcastRoom(found.room);
+    return { ok: true as const };
+  }
+
+  updateSettings(socket: Socket, input: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "lobby") return this.failure("Chỉ có thể đổi cấu hình trong sảnh chờ.");
+    if (player.id !== room.hostPlayerId) return this.failure("Chỉ HOST mới có thể đổi cấu hình.");
+    if (!input || typeof input !== "object") {
+      return this.failure("Cấu hình phòng không hợp lệ.");
+    }
+    const settings = input as {
+      capacity?: unknown;
+      rolePreset?: unknown;
+      roleCounts?: unknown;
+      rules?: unknown;
+    };
+    const rawRules = settings.rules;
+    if (!settings.roleCounts || !isRoomRules(rawRules) || !isRolePreset(settings.rolePreset)) {
+      return this.failure("Cấu hình phòng không hợp lệ.");
+    }
+    const rolePreset = settings.rolePreset;
+
+    const errors = validateCapacity(settings.capacity);
+    if (typeof settings.capacity !== "number") return this.failure(errors[0] ?? "Sức chứa không hợp lệ.");
+    if (room.players.size > settings.capacity) errors.push("Số người hiện tại vượt quá sức chứa mới.");
+    errors.push(...validateRoleCounts(settings.roleCounts, settings.capacity, false));
+    if (rolePreset !== "custom") {
+      const expectedCounts = rolePresetCounts(settings.capacity, rolePreset);
+      if (!sameRoleCounts(settings.roleCounts as RoleCounts, expectedCounts)) {
+        errors.push("Số lượng vai trò không khớp với bộ vai trò đã chọn.");
+      }
+    }
+    if (errors.length) return this.failure(errors[0]);
+
+    const rawCounts = settings.roleCounts as RoleCounts;
+    const roleCounts: RoleCounts = {
+      villager: rawCounts.villager,
+      wolf: rawCounts.wolf,
+      seer: rawCounts.seer,
+      guard: rawCounts.guard,
+      witch: rawCounts.witch,
+      hunter: rawCounts.hunter,
+      cupid: rawCounts.cupid,
+      cursed: rawCounts.cursed,
+    };
+    const rules: RoomRules = {
+      witchCanUseBothPotions: rawRules.witchCanUseBothPotions,
+      cupidCanChooseSelf: rawRules.cupidCanChooseSelf,
+      hunterMaySkipShot: rawRules.hunterMaySkipShot,
+    };
+    const changed =
+      room.capacity !== settings.capacity ||
+      room.rolePreset !== rolePreset ||
+      !sameRoleCounts(room.roleCounts, roleCounts) ||
+      room.rules.witchCanUseBothPotions !== rules.witchCanUseBothPotions ||
+      room.rules.cupidCanChooseSelf !== rules.cupidCanChooseSelf ||
+      room.rules.hunterMaySkipShot !== rules.hunterMaySkipShot;
+    if (changed) {
+      room.capacity = settings.capacity;
+      room.rolePreset = rolePreset;
+      room.roleCounts = roleCounts;
+      room.rules = rules;
+      for (const member of room.players.values()) member.ready = false;
+      this.addEvent(room, "HOST đã cập nhật cấu hình phòng.");
+      this.broadcastRoom(room);
+    }
+    return { ok: true as const };
+  }
+
+  start(socket: Socket) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (player.id !== room.hostPlayerId) return this.failure("Chỉ HOST mới có thể bắt đầu.");
+    if (room.phase !== "lobby") return this.failure("Ván chơi đã bắt đầu.");
+    if (room.players.size !== room.capacity) {
+      return this.failure(`Cần đủ chính xác ${room.capacity} người chơi để bắt đầu.`);
+    }
+    if ([...room.players.values()].some((member) => !member.online || !member.ready)) {
+      return this.failure("Tất cả người chơi phải đang trực tuyến và sẵn sàng.");
+    }
+    const roleErrors = validateRoleCounts(room.roleCounts, room.capacity, true);
+    if (roleErrors.length) return this.failure(roleErrors[0]);
+
+    assignPlayerRoles([...room.players.values()], room.roleCounts);
+    for (const member of room.players.values()) member.lastProtectedPlayerId = undefined;
+    room.day = 0;
+    room.phase = "night";
+    room.winner = null;
+    room.nightActions.clear();
+    room.witchActions.clear();
+    room.votes.clear();
+    room.wolfVictimPlayerId = null;
+    room.lastWolfVictimPlayerId = null;
+    room.lovers = null;
+    room.loversAreDifferentTeams = false;
+    room.deathQueue = [];
+    room.hunterQueue = [];
+    room.activeHunterPlayerId = null;
+    room.deathContinuation = null;
+    room.resumePhase = null;
+    room.returnedPlayerIds.clear();
+    room.events = [];
+    for (const member of room.players.values()) {
+      member.returnedAfterGame = false;
+    }
+    this.addEvent(room, "Đêm đầu tiên bắt đầu.");
+    this.schedule(room, PHASE_DURATION_MS.night!, () => this.resolveNight(room));
+    this.broadcastRoom(room);
+    return { ok: true as const };
+  }
+
+  nightAction(socket: Socket, targetPlayerId: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "night") return this.failure("Hiện không phải ban đêm.");
+    if (!player.alive) return this.failure("Người đã chết không thể dùng kỹ năng.");
+    if (!["wolf", "seer", "guard"].includes(player.role ?? "")) {
+      return this.failure("Vai trò của bạn không có hành động này.");
+    }
+    if (room.nightActions.has(player.id)) return this.failure("Bạn đã chọn hành động trong đêm này.");
+    if (typeof targetPlayerId !== "string") return this.failure("Mục tiêu không hợp lệ.");
+
+    const target = room.players.get(targetPlayerId);
+    if (!target?.alive || (target.id === player.id && player.role !== "guard")) {
+      return this.failure("Mục tiêu không hợp lệ.");
+    }
+    if (player.role === "wolf" && target.role === "wolf") {
+      return this.failure("Ma sói không thể chọn một người thuộc phe Sói.");
+    }
+    if (player.role === "guard" && player.lastProtectedPlayerId === target.id) {
+      return this.failure("Bảo vệ không thể chọn cùng một người trong hai đêm liên tiếp.");
+    }
+
+    room.nightActions.set(player.id, target.id);
+    if (player.role === "guard") player.lastProtectedPlayerId = target.id;
+    if (player.role === "wolf" && this.allLivingWolvesActed(room)) {
+      room.wolfVictimPlayerId = currentWolfVictim(room);
+    }
+    if (player.role === "seer") {
+      const result =
+        target.role === "wolf" ? "thuộc phe Sói" : "không thuộc phe Sói";
+      this.io.to(player.socketId).emit("game:private", {
+        message: `${target.displayName} ${result}.`,
+      });
+    }
+    this.broadcastRoom(room);
+    if (areNightActionsComplete(room)) this.resolveNight(room);
+    return { ok: true as const };
+  }
+
+  witchAction(socket: Socket, save: unknown, poisonTargetId: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "night") return this.failure("Hiện không phải ban đêm.");
+    if (!player.alive || player.role !== "witch") {
+      return this.failure("Chỉ Phù thủy còn sống mới có thể dùng thuốc.");
+    }
+    if (room.witchActions.has(player.id)) return this.failure("Bạn đã chọn hành động trong đêm này.");
+    if (typeof save !== "boolean" || (poisonTargetId !== null && typeof poisonTargetId !== "string")) {
+      return this.failure("Lựa chọn thuốc không hợp lệ.");
+    }
+    const poisonId = poisonTargetId as string | null;
+    if (save && (!player.witchHealAvailable || !room.wolfVictimPlayerId)) {
+      return this.failure("Bình cứu không khả dụng hoặc chưa có mục tiêu bị Sói chọn.");
+    }
+    if (poisonId && !player.witchPoisonAvailable) {
+      return this.failure("Bình độc đã được sử dụng.");
+    }
+    if (save && poisonId && !room.rules.witchCanUseBothPotions) {
+      return this.failure("Luật phòng không cho dùng cả hai bình trong cùng một đêm.");
+    }
+    if (poisonId) {
+      const target = room.players.get(poisonId);
+      if (!target?.alive || target.id === player.id) return this.failure("Mục tiêu dùng độc không hợp lệ.");
+    }
+
+    room.witchActions.set(player.id, { save, poisonTargetId: poisonId });
+    this.broadcastRoom(room);
+    if (areNightActionsComplete(room)) this.resolveNight(room);
+    return { ok: true as const };
+  }
+
+  cupidAction(socket: Socket, firstPlayerId: unknown, secondPlayerId: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "night" || room.day !== 0) {
+      return this.failure("Cupid chỉ có thể ghép đôi trong đêm đầu tiên.");
+    }
+    if (!player.alive || player.role !== "cupid" || room.lovers) {
+      return this.failure("Bạn không thể thực hiện hành động Cupid lúc này.");
+    }
+    if (typeof firstPlayerId !== "string" || typeof secondPlayerId !== "string") {
+      return this.failure("Hãy chọn hai người khác nhau.");
+    }
+    if (firstPlayerId === secondPlayerId) return this.failure("Hãy chọn hai người khác nhau.");
+    const first = room.players.get(firstPlayerId);
+    const second = room.players.get(secondPlayerId);
+    if (!first?.alive || !second?.alive) return this.failure("Cả hai người được chọn phải còn sống.");
+    if (!room.rules.cupidCanChooseSelf && (first.id === player.id || second.id === player.id)) {
+      return this.failure("Luật phòng không cho Cupid tự ghép đôi với mình.");
+    }
+
+    room.lovers = [first.id, second.id];
+    room.loversAreDifferentTeams = (first.role === "wolf") !== (second.role === "wolf");
+    this.io.to(first.socketId).emit("game:private", {
+      message: `Cupid đã ghép bạn với ${second.displayName}.`,
+    });
+    this.io.to(second.socketId).emit("game:private", {
+      message: `Cupid đã ghép bạn với ${first.displayName}.`,
+    });
+    this.addEvent(room, "Cupid đã hoàn thành việc ghép đôi.");
+    this.broadcastRoom(room);
+    if (areNightActionsComplete(room)) this.resolveNight(room);
+    return { ok: true as const };
+  }
+
+  hunterAction(socket: Socket, targetPlayerId: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "hunter" || room.activeHunterPlayerId !== player.id) {
+      return this.failure("Bạn hiện không có lượt bắn.");
+    }
+    if (targetPlayerId !== null && typeof targetPlayerId !== "string") {
+      return this.failure("Mục tiêu bắn không hợp lệ.");
+    }
+    const targetId = targetPlayerId as string | null;
+    if (targetId === null && !room.rules.hunterMaySkipShot) {
+      return this.failure("Luật phòng yêu cầu Thợ săn phải chọn mục tiêu.");
+    }
+    if (targetId !== null) {
+      const target = room.players.get(targetId);
+      if (!target?.alive || target.id === player.id) return this.failure("Mục tiêu bắn không hợp lệ.");
+    }
+    this.finishHunterAction(room, player, targetId, false);
+    return { ok: true as const };
+  }
+
+  vote(socket: Socket, targetPlayerId: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "vote") return this.failure("Hiện không trong thời gian biểu quyết.");
+    if (!player.alive) return this.failure("Người đã chết không thể bỏ phiếu.");
+    if (targetPlayerId !== null && typeof targetPlayerId !== "string") {
+      return this.failure("Lá phiếu không hợp lệ.");
+    }
+    const targetId = targetPlayerId as string | null;
+    if (targetId !== null) {
+      const target = room.players.get(targetId);
+      if (!target?.alive || target.id === player.id) return this.failure("Lá phiếu không hợp lệ.");
+    }
+    room.votes.set(player.id, targetId);
+    this.broadcastRoom(room);
+    if ([...room.players.values()].filter((member) => member.alive).every((member) => room.votes.has(member.id))) {
+      this.resolveVote(room);
+    }
+    return { ok: true as const };
+  }
+
+  sendChat(socket: Socket, channel: unknown, text: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (!["lobby", "public", "wolves", "dead"].includes(channel as string) || typeof text !== "string") {
+      return this.failure("Tin nhắn không hợp lệ.");
+    }
+    const chatChannel = channel as ChatChannel;
+    const content = text.trim().slice(0, 500);
+    if (!content) return this.failure("Tin nhắn không được để trống.");
+    if (!this.canChat(room, player, chatChannel)) return this.failure("Bạn không thể gửi tin nhắn ở kênh này.");
+
+    const message: ChatMessage = {
+      id: randomUUID(),
+      playerId: player.id,
+      name: player.displayName,
+      avatar: player.avatar,
+      channel: chatChannel,
+      text: content,
+      sentAt: Date.now(),
+    };
+    room.messages.push(message);
+    if (room.messages.length > 200) room.messages.splice(0, room.messages.length - 200);
+    for (const recipient of room.players.values()) {
+      if (!recipient.online || !this.canSeeMessage(room, recipient, message)) continue;
+      this.io.sockets.sockets.get(recipient.socketId)?.emit("chat:message", message);
+    }
+    this.broadcastRoom(room);
+    return { ok: true as const };
+  }
+
+  advance(socket: Socket) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (player.id !== room.hostPlayerId) return this.failure("Chỉ HOST mới có thể chuyển giai đoạn.");
+    if (room.phase === "day") {
+      this.beginVote(room);
+      return { ok: true as const };
+    }
+    if (room.phase === "vote") {
+      this.resolveVote(room);
+      return { ok: true as const };
+    }
+    return this.failure("Không thể chuyển giai đoạn lúc này.");
+  }
+
+  returnToLobby(socket: Socket) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (room.phase !== "ended") return this.failure("Chỉ có thể quay lại sảnh sau khi ván kết thúc.");
+    if (player.returnedAfterGame) return { ok: true as const };
+
+    player.returnedAfterGame = true;
+    room.returnedPlayerIds.add(player.id);
+    this.addEvent(room, `${player.displayName} đã sẵn sàng chơi lại.`);
+    if (room.returnedPlayerIds.size === room.players.size) {
+      this.resetToLobby(room);
+    } else {
+      this.broadcastRoom(room);
+    }
+    return { ok: true as const };
+  }
+
+  leave(socket: Socket) {
+    const found = this.findPlayer(socket);
+    if (!found) return { ok: true as const };
+    const { room, player } = found;
+    socket.leave(room.code);
+    this.playerRooms.delete(socket.id);
+    socket.data.roomCode = undefined;
+    socket.data.playerId = undefined;
+
+    if (room.phase === "ended" || room.phase === "lobby") {
+      room.players.delete(player.id);
+      room.returnedPlayerIds.delete(player.id);
+      this.transferHostIfNeeded(room);
+      if (room.players.size === 0) {
+        this.deleteRoom(room);
+      } else if (room.phase === "ended" && room.returnedPlayerIds.size === room.players.size) {
+        this.resetToLobby(room);
+      } else {
+        this.broadcastRoom(room);
+      }
+      return { ok: true as const };
+    }
+
+    player.online = false;
+    this.transferHostIfNeeded(room);
+    if (room.phase === "hunter" && room.activeHunterPlayerId === player.id) {
+      this.finishHunterAction(room, player, null, true);
+      return { ok: true as const };
+    }
+    if (room.phase === "hunter") {
+      this.resolveDeathDuringHunter(room, player, "left the game");
+      return { ok: true as const };
+    }
+    const previousPhase = room.phase;
+    if (!isResumablePhase(previousPhase)) return this.failure("Không thể rời phòng ở giai đoạn này.");
+    const remaining = this.remainingPhaseTime(room);
+    this.beginDeathResolution(
+      room,
+      [{ playerId: player.id, cause: "left the game" }],
+      "resume-phase",
+      previousPhase,
+      remaining,
+    );
+    return { ok: true as const };
+  }
+
+  disconnect(socket: Socket) {
+    const found = this.findPlayer(socket);
+    if (!found) return;
+    const { room, player } = found;
+    player.online = false;
+    this.playerRooms.delete(socket.id);
+    socket.data.roomCode = undefined;
+    socket.data.playerId = undefined;
+    this.transferHostIfNeeded(room);
+    this.broadcastRoom(room);
+  }
+
+  private resolveNight(room: Room) {
+    if (room.phase !== "night") return;
+    this.clearTimer(room.code);
+    const victimId = room.wolfVictimPlayerId ?? currentWolfVictim(room);
+    room.lastWolfVictimPlayerId = victimId;
+    const guardTargetId =
+      [...room.nightActions.entries()].find(([playerId]) => room.players.get(playerId)?.role === "guard")?.[1] ??
+      null;
+    const witch = this.findLivingRole(room, "witch");
+    const witchAction = witch ? room.witchActions.get(witch.id) ?? WITCH_ACTION_EMPTY : WITCH_ACTION_EMPTY;
+    const poisonTarget = witchAction.poisonTargetId ? room.players.get(witchAction.poisonTargetId) : null;
+    const victim = victimId ? room.players.get(victimId) : null;
+    const wolfAttackStopped =
+      !!victim &&
+      (victim.id === guardTargetId || (witchAction.save && !!witch && witch.witchHealAvailable));
+    const deaths: PendingDeath[] = [];
+
+    if (witch && witchAction.save && victim && witch.witchHealAvailable) {
+      witch.witchHealAvailable = false;
+    }
+    if (witch && poisonTarget && poisonTarget.alive && witch.witchPoisonAvailable) {
+      witch.witchPoisonAvailable = false;
+    }
+
+    if (victim?.alive && !wolfAttackStopped) {
+      if (victim.role === "cursed") {
+        if (poisonTarget?.id !== victim.id) {
+          victim.role = "wolf";
+          this.io.to(victim.socketId).emit("game:private", {
+            message: "Lời nguyền của bạn đã thức tỉnh: bạn thuộc phe Sói.",
+          });
+          this.addEvent(room, "Không có người chết trong đêm nay.");
+        }
+      } else {
+        deaths.push({ playerId: victim.id, cause: "night attack" });
+      }
+    }
+    if (poisonTarget?.alive && !deaths.some((death) => death.playerId === poisonTarget.id)) {
+      deaths.push({ playerId: poisonTarget.id, cause: "witch poison" });
+    }
+
+    room.nightActions.clear();
+    room.witchActions.clear();
+    room.wolfVictimPlayerId = null;
+    this.beginDeathResolution(room, deaths, "finish-night");
+  }
+
+  private resolveVote(room: Room) {
+    if (room.phase !== "vote") return;
+    this.clearTimer(room.code);
+    const counts = new Map<string, number>();
+    for (const [voterId, targetId] of room.votes) {
+      if (!room.players.get(voterId)?.alive || !targetId || !room.players.get(targetId)?.alive) continue;
+      counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
+    }
+    const highest = Math.max(0, ...counts.values());
+    const leaders = [...counts.entries()].filter(([, count]) => count === highest);
+    const eliminatedId = highest > 0 && leaders.length === 1 ? leaders[0][0] : null;
+    room.votes.clear();
+    if (eliminatedId) {
+      const eliminated = room.players.get(eliminatedId);
+      if (eliminated) this.addEvent(room, `${eliminated.displayName} đã bị loại.`);
+      this.beginDeathResolution(room, [{ playerId: eliminatedId, cause: "vote" }], "begin-night");
+    } else {
+      this.addEvent(room, "Cuộc biểu quyết hòa hoặc không có phiếu hợp lệ.");
+      this.beginDeathResolution(room, [], "begin-night");
+    }
+  }
+
+  private beginVote(room: Room) {
+    if (room.phase !== "day") return;
+    this.clearTimer(room.code);
+    room.phase = "vote";
+    room.votes.clear();
+    this.addEvent(room, "Thời gian biểu quyết bắt đầu.");
+    this.schedule(room, PHASE_DURATION_MS.vote!, () => this.resolveVote(room));
+    this.broadcastRoom(room);
+  }
+
+  private beginDeathResolution(
+    room: Room,
+    deaths: PendingDeath[],
+    continuation: DeathContinuation,
+    resumePhase: ResumablePhase | null = null,
+    resumeRemainingMs: number | null = null,
+  ) {
+    room.deathQueue.push(...deaths);
+    room.deathContinuation = continuation;
+    room.resumePhase = resumePhase;
+    room.resumeRemainingMs = resumeRemainingMs;
+    this.drainDeathQueue(room);
+  }
+
+  private resolveDeathDuringHunter(room: Room, player: Player, cause: string) {
+    const result = resolveDeathEffects(room, [{ playerId: player.id, cause }]);
+    for (const { player: deadPlayer } of result.deaths) {
+      this.addEvent(room, `${deadPlayer.displayName} đã chết.`);
+    }
+    room.hunterQueue.push(...result.hunters.map((hunter) => hunter.id));
+    if (!room.activeHunterPlayerId && room.hunterQueue.length) {
+      this.launchNextHunter(room);
+    } else {
+      this.broadcastRoom(room);
+    }
+  }
+
+  private drainDeathQueue(room: Room) {
+    const result = resolveDeathEffects(room, room.deathQueue.splice(0));
+    for (const { player } of result.deaths) {
+      this.addEvent(room, `${player.displayName} đã chết.`);
+    }
+    room.hunterQueue.push(...result.hunters.map((hunter) => hunter.id));
+    if (room.hunterQueue.length) {
+      this.launchNextHunter(room);
+      return;
+    }
+    this.finishDeathResolution(room);
+  }
+
+  private launchNextHunter(room: Room) {
+    while (room.hunterQueue.length) {
+      const hunter = room.players.get(room.hunterQueue.shift()!);
+      if (!hunter || !hunter.hunterShotPending || hunter.hunterShotUsed) continue;
+      room.activeHunterPlayerId = hunter.id;
+      room.phase = "hunter";
+      this.addEvent(room, "Một hành động đặc biệt đang chờ được xử lý.");
+      this.schedule(room, PHASE_DURATION_MS.hunter!, () => {
+        if (room.activeHunterPlayerId === hunter.id) this.finishHunterAction(room, hunter, null, true);
+      });
+      this.broadcastRoom(room);
+      return;
+    }
+    this.finishDeathResolution(room);
+  }
+
+  private finishHunterAction(
+    room: Room,
+    hunter: Player,
+    targetPlayerId: string | null,
+    timedOut: boolean,
+  ) {
+    if (room.activeHunterPlayerId !== hunter.id) return;
+    this.clearTimer(room.code);
+    room.activeHunterPlayerId = null;
+    hunter.hunterShotPending = false;
+    hunter.hunterShotUsed = true;
+    if (targetPlayerId) {
+      room.deathQueue.push({ playerId: targetPlayerId, cause: "hunter shot" });
+    }
+    if (timedOut) this.addEvent(room, "Thời gian hành động đặc biệt đã hết.");
+    this.broadcastRoom(room);
+    this.drainDeathQueue(room);
+  }
+
+  private finishDeathResolution(room: Room) {
+    const continuation = room.deathContinuation;
+    const resumePhase = room.resumePhase;
+    const resumeRemainingMs = room.resumeRemainingMs;
+    room.deathContinuation = null;
+    room.resumePhase = null;
+    room.resumeRemainingMs = null;
+
+    const winner = determineWinner(room);
+    if (winner) {
+      this.endGame(room, winner);
+      return;
+    }
+
+    if (continuation === "finish-night") {
+      room.phase = "day";
+      room.day += 1;
+      this.addEvent(room, `Ngày ${room.day} bắt đầu.`);
+      this.schedule(room, PHASE_DURATION_MS.day!, () => this.beginVote(room));
+      this.broadcastRoom(room);
+      return;
+    }
+    if (continuation === "begin-night") {
+      this.beginNight(room);
+      return;
+    }
+    if (continuation === "resume-phase" && resumePhase) {
+      room.phase = resumePhase;
+      this.resumePhaseTimer(room, resumePhase, resumeRemainingMs);
+      this.broadcastRoom(room);
+    }
+  }
+
+  private resumePhaseTimer(room: Room, phase: GamePhase, remainingMs: number | null) {
+    if (phase === "ended" || phase === "lobby" || phase === "hunter") return;
+    const duration = Math.max(1_000, remainingMs ?? PHASE_DURATION_MS[phase] ?? 60_000);
+    if (phase === "night") {
+      this.schedule(room, duration, () => this.resolveNight(room));
+    } else if (phase === "day") {
+      this.schedule(room, duration, () => this.beginVote(room));
+    } else if (phase === "vote") {
+      this.schedule(room, duration, () => this.resolveVote(room));
+    }
+  }
+
+  private beginNight(room: Room) {
+    room.phase = "night";
+    room.nightActions.clear();
+    room.witchActions.clear();
+    room.votes.clear();
+    room.wolfVictimPlayerId = null;
+    room.lastWolfVictimPlayerId = null;
+    this.addEvent(room, `Đêm ${room.day} bắt đầu.`);
+    this.schedule(room, PHASE_DURATION_MS.night!, () => this.resolveNight(room));
+    this.broadcastRoom(room);
+  }
+
+  private endGame(room: Room, winner: "village" | "wolves" | "lovers") {
+    this.clearTimer(room.code);
+    room.phase = "ended";
+    room.winner = winner;
+    room.phaseEndsAt = null;
+    room.activeHunterPlayerId = null;
+    room.returnedPlayerIds.clear();
+    for (const player of room.players.values()) player.returnedAfterGame = false;
+    const label = winner === "village" ? "Dân làng" : winner === "wolves" ? "Ma sói" : "Cặp đôi";
+    this.addEvent(room, `Phe ${label} đã chiến thắng.`);
+    this.broadcastRoom(room);
+  }
+
+  private resetToLobby(room: Room) {
+    this.clearTimer(room.code);
+    room.phase = "lobby";
+    room.day = 0;
+    room.phaseEndsAt = null;
+    room.winner = null;
+    room.nightActions.clear();
+    room.witchActions.clear();
+    room.votes.clear();
+    room.wolfVictimPlayerId = null;
+    room.lastWolfVictimPlayerId = null;
+    room.lovers = null;
+    room.loversAreDifferentTeams = false;
+    room.deathQueue = [];
+    room.hunterQueue = [];
+    room.activeHunterPlayerId = null;
+    room.deathContinuation = null;
+    room.resumePhase = null;
+    room.resumeRemainingMs = null;
+    room.returnedPlayerIds.clear();
+    room.events = [];
+    room.messages = room.messages.filter((message) => message.channel === "lobby");
+    for (const player of room.players.values()) {
+      player.role = null;
+      player.alive = true;
+      player.ready = false;
+      player.witchHealAvailable = false;
+      player.witchPoisonAvailable = false;
+      player.hunterShotUsed = false;
+      player.hunterShotPending = false;
+      player.returnedAfterGame = false;
+    }
+    this.addEvent(room, "Mọi người đã quay lại sảnh. Có thể chuẩn bị ván mới.");
+    this.broadcastRoom(room);
+  }
+
+  private attachPlayer(socket: Socket, room: Room, player: Player) {
+    player.socketId = socket.id;
+    player.online = true;
+    this.playerRooms.set(socket.id, room.code);
+    socket.data.roomCode = room.code;
+    socket.data.playerId = player.id;
+    void socket.join(room.code);
+    this.broadcastRoom(room);
+  }
+
+  private findPlayer(socket: Socket): { room: Room; player: Player } | null {
+    const code = this.playerRooms.get(socket.id) ?? socket.data.roomCode;
+    const playerId = socket.data.playerId;
+    if (!code || !playerId) return null;
+    const room = this.rooms.get(code);
+    const player = room?.players.get(playerId);
+    return room && player ? { room, player } : null;
+  }
+
+  private transferHostIfNeeded(room: Room) {
+    const host = room.players.get(room.hostPlayerId);
+    if (host?.online) return;
+    const successor =
+      [...room.players.values()].find((player) => player.online && player.ready) ??
+      [...room.players.values()].find((player) => player.online);
+    if (successor) {
+      room.hostPlayerId = successor.id;
+      this.addEvent(room, `${successor.displayName} hiện là HOST.`);
+    }
+  }
+
+  private allLivingWolvesActed(room: Room): boolean {
+    const wolves = [...room.players.values()].filter((player) => player.alive && player.role === "wolf");
+    return wolves.length > 0 && wolves.every((wolf) => room.nightActions.has(wolf.id));
+  }
+
+  private findLivingRole(room: Room, role: PlayerRole): Player | undefined {
+    return [...room.players.values()].find((player) => player.alive && player.role === role);
+  }
+
+  private canChat(room: Room, player: Player, channel: ChatChannel): boolean {
+    if (channel === "lobby") return room.phase === "lobby";
+    if (channel === "dead") return !player.alive || room.phase === "ended";
+    if (channel === "wolves") {
+      return room.phase === "night" && player.alive && player.role === "wolf";
+    }
+    return player.alive && room.phase === "day" && room.phaseEndsAt !== null && this.clock.now() < room.phaseEndsAt;
+  }
+
+  private canSeeMessage(room: Room, player: Player, message: ChatMessage): boolean {
+    if (message.channel === "lobby") return room.phase === "lobby";
+    if (message.channel === "dead") return !player.alive || room.phase === "ended";
+    if (message.channel === "wolves") {
+      return room.phase === "ended" || (player.alive && player.role === "wolf");
+    }
+    return true;
+  }
+
+  private broadcastRoom(room: Room) {
+    for (const player of room.players.values()) {
+      if (!player.online) continue;
+      const socket = this.io.sockets.sockets.get(player.socketId);
+      if (!socket) continue;
+      socket.emit("room:state", this.snapshot(room, player));
+    }
+  }
+
+  private snapshot(room: Room, viewer: Player): RoomSnapshot {
+    const playerList = [...room.players.values()];
+    const visibleMessages = room.messages.filter((message) => this.canSeeMessage(room, viewer, message));
+    const ownLoverPlayerId = room.lovers?.find((playerId) => playerId !== viewer.id);
+    const state: RoomSnapshot = {
+      code: room.code,
+      name: room.name,
+      capacity: room.capacity,
+      hostPlayerId: room.hostPlayerId,
+      phase: room.phase,
+      day: room.day,
+      serverTime: this.clock.now(),
+      rolePreset: room.rolePreset,
+      roleCounts: { ...room.roleCounts },
+      rules: { ...room.rules },
+      configuredRoleTotal: Object.values(room.roleCounts).reduce((total, count) => total + count, 0),
+      players: playerList.map((player) => ({
+        id: player.id,
+        name: player.displayName,
+        avatar: player.avatar,
+        online: player.online,
+        ready: player.ready,
+        alive: player.alive,
+        isHost: player.id === room.hostPlayerId,
+        ...(room.phase === "ended" && player.role ? { revealedRole: player.role } : {}),
+      })),
+      ownRole: viewer.role,
+      ...(viewer.role === "guard" && viewer.lastProtectedPlayerId
+        ? { ownLastProtectedPlayerId: viewer.lastProtectedPlayerId }
+        : {}),
+      ...(viewer.role === "wolf" && viewer.alive && room.phase === "vote" && room.lastWolfVictimPlayerId
+        ? { wolfVoteTargetPlayerId: room.lastWolfVictimPlayerId }
+        : {}),
+      ...(ownLoverPlayerId && room.lovers?.includes(viewer.id) ? { ownLoverPlayerId } : {}),
+      ownActionComplete:
+        (viewer.role === "wolf" || viewer.role === "seer" || viewer.role === "guard")
+          ? room.nightActions.has(viewer.id)
+          : viewer.role === "witch"
+            ? room.witchActions.has(viewer.id)
+            : viewer.role === "cupid"
+              ? room.lovers !== null
+              : false,
+      ...(viewer.role === "witch"
+        ? {
+              ownWitchState: {
+                healAvailable: viewer.witchHealAvailable,
+                poisonAvailable: viewer.witchPoisonAvailable,
+                wolfVictimPlayerId: room.phase === "night" ? room.wolfVictimPlayerId : null,
+                canUseBothPotions: room.rules.witchCanUseBothPotions,
+              },
+          }
+        : {}),
+      ownCupidActionAvailable:
+        viewer.role === "cupid" && viewer.alive && room.phase === "night" && room.day === 0 && !room.lovers,
+      ownHunterActionPending: room.activeHunterPlayerId === viewer.id,
+      ownHunterMaySkip: room.rules.hunterMaySkipShot,
+      ownReturned: viewer.returnedAfterGame,
+      returnedCount: room.returnedPlayerIds.size,
+      returnRequired: room.players.size,
+      ...(viewer.role === "wolf" && viewer.alive && room.phase !== "ended"
+        ? { wolfTeammateIds: playerList.filter((player) => player.alive && player.role === "wolf").map((player) => player.id) }
+        : {}),
+      ownVote: room.votes.get(viewer.id) ?? null,
+      ownHasVoted: room.votes.has(viewer.id),
+      votesReceived: this.voteCounts(room),
+      messages: visibleMessages,
+      events: [...room.events],
+      phaseEndsAt: room.phaseEndsAt,
+      winner: room.winner,
+    };
+    return state;
+  }
+
+  private voteCounts(room: Room): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const [voterId, targetId] of room.votes) {
+      if (!room.players.get(voterId)?.alive || !targetId || !room.players.get(targetId)?.alive) continue;
+      counts[targetId] = (counts[targetId] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  private addEvent(room: Room, text: string) {
+    const event: GameEvent = { id: randomUUID(), text, createdAt: Date.now() };
+    room.events.push(event);
+    if (room.events.length > 100) room.events.splice(0, room.events.length - 100);
+  }
+
+  private schedule(room: Room, delayMs: number, callback: () => void) {
+    this.clearTimer(room.code);
+    room.phaseEndsAt = this.clock.now() + delayMs;
+    const timer = this.clock.setTimeout(callback, delayMs);
+    timer.unref?.();
+    this.timers.set(room.code, timer);
+  }
+
+  private remainingPhaseTime(room: Room): number | null {
+    if (!room.phaseEndsAt) return null;
+    return Math.max(0, room.phaseEndsAt - this.clock.now());
+  }
+
+  private clearTimer(code: string) {
+    const timer = this.timers.get(code);
+    if (timer) this.clock.clearTimeout(timer);
+    this.timers.delete(code);
+  }
+
+  private deleteRoom(room: Room) {
+    this.clearTimer(room.code);
+    this.rooms.delete(room.code);
+  }
+
+  private validDisplayName(name: string): boolean {
+    const length = name.trim().length;
+    return length >= 2 && length <= 24;
+  }
+
+  private failure(error: string) {
+    return { ok: false as const, error };
+  }
+}

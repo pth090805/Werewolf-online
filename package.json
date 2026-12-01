@@ -1,0 +1,18 @@
+{
+  "name": "werewolf-online-company",
+  "private": true,
+  "workspaces": [
+    "apps/server",
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c magenta,cyan \"npm run dev --workspace @werewolf/server\" \"npm run dev --workspace @werewolf/web\"",
+    "build": "npm run build --workspace @werewolf/server && npm run build --workspace @werewolf/web",
+    "typecheck": "npm run typecheck --workspace @werewolf/server && npm run typecheck --workspace @werewolf/web",
+    "test": "npm test --workspace @werewolf/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
