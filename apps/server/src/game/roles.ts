@@ -1,16 +1,7 @@
 import { randomInt } from "node:crypto";
-import type { PlayerRole, RoleCounts, RolePreset, RoomRules } from "@werewolf/shared";
+import { ROLE_DEFINITIONS, type PlayerRole, type RoleCounts, type RolePreset, type RoomRules } from "@werewolf/shared";
 
-export const ROLE_LIST: PlayerRole[] = [
-  "wolf",
-  "villager",
-  "seer",
-  "guard",
-  "witch",
-  "hunter",
-  "cupid",
-  "cursed"
-];
+export const ROLE_LIST: PlayerRole[] = ROLE_DEFINITIONS.map(({ id }) => id);
 
 export function isRolePreset(value: unknown): value is RolePreset {
   return value === "basic" || value === "balanced" || value === "skills" || value === "custom";

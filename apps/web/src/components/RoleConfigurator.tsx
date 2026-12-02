@@ -1,5 +1,5 @@
 import { Minus, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
-import type { RoleCounts, RolePreset, RoomRules, RoomSnapshot } from "@werewolf/shared";
+import { ROLE_DEFINITIONS, type RoleCounts, type RolePreset, type RoomRules, type RoomSnapshot } from "@werewolf/shared";
 
 interface RoleConfiguratorProps {
   room: RoomSnapshot;
@@ -11,17 +11,6 @@ interface RoleConfiguratorProps {
     rules: RoomRules;
   }) => Promise<boolean>;
 }
-
-const roleOptions: { key: keyof RoleCounts; title: string; description: string; maximum: number }[] = [
-  { key: "wolf", title: "Ma Sói", description: "Chọn nạn nhân trong đêm.", maximum: 12 },
-  { key: "seer", title: "Tiên tri", description: "Mỗi đêm điều tra một người.", maximum: 1 },
-  { key: "guard", title: "Bảo vệ", description: "Chặn đòn tấn công của Sói.", maximum: 1 },
-  { key: "witch", title: "Phù thủy", description: "Một bình cứu và một bình độc.", maximum: 1 },
-  { key: "hunter", title: "Thợ săn", description: "Có thể bắn khi bị loại.", maximum: 1 },
-  { key: "cupid", title: "Cupid", description: "Ghép đôi hai người đêm đầu.", maximum: 1 },
-  { key: "cursed", title: "Dân làng bị nguyền", description: "Bị Sói cắn sẽ hóa thành Sói.", maximum: 1 },
-  { key: "villager", title: "Dân làng", description: "Dùng thảo luận và biểu quyết.", maximum: 12 }
-];
 
 const presetNames: Record<RolePreset, string> = {
   basic: "Cơ bản",
@@ -79,11 +68,13 @@ export function RoleConfigurator({ room, isHost, onUpdate }: RoleConfiguratorPro
 
   const changeRoleCount = (role: keyof RoleCounts, delta: number) => {
     const current = room.roleCounts[role];
+    const definition = ROLE_DEFINITIONS.find((item) => item.id === role);
+    if (!definition) throw new Error(`Missing public role definition for ${role}.`);
     const maximum = role === "wolf"
       ? room.capacity - 1
       : role === "villager"
         ? room.capacity
-        : roleOptions.find((item) => item.key === role)!.maximum;
+        : definition.maximum;
     const nextCount = current + delta;
     if (nextCount < (role === "wolf" ? 1 : 0) || nextCount > maximum) return;
 
@@ -159,27 +150,27 @@ export function RoleConfigurator({ room, isHost, onUpdate }: RoleConfiguratorPro
       </div>
 
       <div className="role-count-list">
-        {roleOptions.map((role) => (
-          <div className="role-count-row" key={role.key}>
-            <div><strong>{role.title}</strong><small>{role.description}</small></div>
+        {ROLE_DEFINITIONS.map((role) => (
+          <div className="role-count-row" key={role.id}>
+            <div><strong>{role.title}</strong><small>{role.ability}</small></div>
             <div className="role-count-control">
               <button
                 aria-label={`Bớt ${role.title}`}
-                disabled={!isHost || room.roleCounts[role.key] <= (role.key === "wolf" ? 1 : 0)}
+                disabled={!isHost || room.roleCounts[role.id] <= (role.id === "wolf" ? 1 : 0)}
                 type="button"
-                onClick={() => changeRoleCount(role.key, -1)}
+                onClick={() => changeRoleCount(role.id, -1)}
               ><Minus size={14} /></button>
-              <span>{room.roleCounts[role.key]}</span>
+              <span>{room.roleCounts[role.id]}</span>
               <button
                 aria-label={`Thêm ${role.title}`}
                 disabled={
                   !isHost ||
-                  room.roleCounts[role.key] >= (role.key === "wolf" ? room.capacity - 1 : role.key === "villager" ? room.capacity : role.maximum) ||
-                  (role.key === "villager" && room.configuredRoleTotal >= room.capacity) ||
-                  (role.key !== "villager" && room.roleCounts.villager === 0 && room.configuredRoleTotal >= room.capacity)
+                  room.roleCounts[role.id] >= (role.id === "wolf" ? room.capacity - 1 : role.id === "villager" ? room.capacity : role.maximum) ||
+                  (role.id === "villager" && room.configuredRoleTotal >= room.capacity) ||
+                  (role.id !== "villager" && room.roleCounts.villager === 0 && room.configuredRoleTotal >= room.capacity)
                 }
                 type="button"
-                onClick={() => changeRoleCount(role.key, 1)}
+                onClick={() => changeRoleCount(role.id, 1)}
               ><Plus size={14} /></button>
             </div>
           </div>

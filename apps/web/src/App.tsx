@@ -18,6 +18,7 @@ import {
 import { useRealtime } from "./hooks/useRealtime";
 import { useRoomGame } from "./hooks/useRoomGame";
 import { RoomEntry } from "./components/RoomEntry";
+import { CharacterCollection } from "./components/CharacterCollection";
 import { RoomScreen } from "./components/RoomScreen";
 import { useTheme } from "./hooks/useTheme";
 
@@ -120,6 +121,7 @@ export default function App() {
           <BrandMark />
           <nav className="desktop-nav" aria-label="Điều hướng chính">
             <a href="#trai-nghiem">Trải nghiệm</a>
+            <a href="#character-collection">Nhân vật</a>
             <a href="#cach-choi">Cách chơi</a>
           </nav>
           <div className="header-actions">
@@ -169,6 +171,9 @@ export default function App() {
             </button>
             <a className="button button-quiet" href="#trai-nghiem">
               Tìm hiểu thêm <ArrowDown size={16} />
+            </a>
+            <a className="button button-quiet" href="#character-collection">
+              Bộ sưu tập role <ArrowRight size={16} />
             </a>
           </div>
           <div className="hero-proof">
@@ -230,6 +235,8 @@ export default function App() {
           {highlights.map((feature) => <FeatureCard key={feature.title} {...feature} />)}
         </div>
       </section>
+
+      <CharacterCollection />
 
       <section className="how-section" id="cach-choi">
         <div className="section-shell how-layout">

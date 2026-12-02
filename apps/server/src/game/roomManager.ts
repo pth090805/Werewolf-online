@@ -9,7 +9,10 @@ import type {
   RoleCounts,
   RolePreset,
   RoomRules,
+  VoteParticipant,
+  VoteResult,
 } from "@werewolf/shared";
+import { ROLE_DEFINITIONS } from "@werewolf/shared";
 import type { Server, Socket } from "socket.io";
 import {
   areNightActionsComplete,
@@ -43,6 +46,13 @@ const PHASE_DURATION_MS: Partial<Record<GamePhase, number>> = {
   hunter: 30_000,
 };
 const WITCH_ACTION_EMPTY: WitchAction = { save: false, poisonTargetId: null };
+const WOLF_TEAM_ROLES = new Set<PlayerRole>(
+  ROLE_DEFINITIONS.filter((role) => role.faction === "wolves").map((role) => role.id)
+);
+
+function isWolfTeamRole(role: PlayerRole | null): boolean {
+  return role !== null && WOLF_TEAM_ROLES.has(role);
+}
 
 export interface RoomClock {
   now(): number;
@@ -134,8 +144,10 @@ export class RoomManager {
       nightActions: new Map(),
       witchActions: new Map(),
       votes: new Map(),
+      voteStartedAt: null,
+      voteHistory: [],
+      wolfTargetPlayerId: null,
       wolfVictimPlayerId: null,
-      lastWolfVictimPlayerId: null,
       lovers: null,
       loversAreDifferentTeams: false,
       deathQueue: [],
@@ -324,8 +336,10 @@ export class RoomManager {
     room.nightActions.clear();
     room.witchActions.clear();
     room.votes.clear();
+    room.voteStartedAt = null;
+    room.voteHistory = [];
+    room.wolfTargetPlayerId = null;
     room.wolfVictimPlayerId = null;
-    room.lastWolfVictimPlayerId = null;
     room.lovers = null;
     room.loversAreDifferentTeams = false;
     room.deathQueue = [];
@@ -353,14 +367,16 @@ export class RoomManager {
     if (!["wolf", "seer", "guard"].includes(player.role ?? "")) {
       return this.failure("Vai trò của bạn không có hành động này.");
     }
-    if (room.nightActions.has(player.id)) return this.failure("Bạn đã chọn hành động trong đêm này.");
+    if (room.nightActions.has(player.id) && player.role !== "wolf") {
+      return this.failure("Bạn đã chọn hành động trong đêm này.");
+    }
     if (typeof targetPlayerId !== "string") return this.failure("Mục tiêu không hợp lệ.");
 
     const target = room.players.get(targetPlayerId);
     if (!target?.alive || (target.id === player.id && player.role !== "guard")) {
       return this.failure("Mục tiêu không hợp lệ.");
     }
-    if (player.role === "wolf" && target.role === "wolf") {
+    if (isWolfTeamRole(player.role) && isWolfTeamRole(target.role)) {
       return this.failure("Ma sói không thể chọn một người thuộc phe Sói.");
     }
     if (player.role === "guard" && player.lastProtectedPlayerId === target.id) {
@@ -369,8 +385,9 @@ export class RoomManager {
 
     room.nightActions.set(player.id, target.id);
     if (player.role === "guard") player.lastProtectedPlayerId = target.id;
-    if (player.role === "wolf" && this.allLivingWolvesActed(room)) {
-      room.wolfVictimPlayerId = currentWolfVictim(room);
+    if (player.role === "wolf") {
+      room.wolfTargetPlayerId = currentWolfVictim(room);
+      if (this.allLivingWolvesActed(room)) room.wolfVictimPlayerId = room.wolfTargetPlayerId;
     }
     if (player.role === "seer") {
       const result =
@@ -479,6 +496,10 @@ export class RoomManager {
     if (!found) return this.failure("Bạn chưa ở trong phòng.");
     const { room, player } = found;
     if (room.phase !== "vote") return this.failure("Hiện không trong thời gian biểu quyết.");
+    if (room.phaseEndsAt === null || this.clock.now() >= room.phaseEndsAt) {
+      this.resolveVote(room);
+      return this.failure("Thời gian biểu quyết đã kết thúc.");
+    }
     if (!player.alive) return this.failure("Người đã chết không thể bỏ phiếu.");
     if (targetPlayerId !== null && typeof targetPlayerId !== "string") {
       return this.failure("Lá phiếu không hợp lệ.");
@@ -623,7 +644,6 @@ export class RoomManager {
     if (room.phase !== "night") return;
     this.clearTimer(room.code);
     const victimId = room.wolfVictimPlayerId ?? currentWolfVictim(room);
-    room.lastWolfVictimPlayerId = victimId;
     const guardTargetId =
       [...room.nightActions.entries()].find(([playerId]) => room.players.get(playerId)?.role === "guard")?.[1] ??
       null;
@@ -677,6 +697,36 @@ export class RoomManager {
     const highest = Math.max(0, ...counts.values());
     const leaders = [...counts.entries()].filter(([, count]) => count === highest);
     const eliminatedId = highest > 0 && leaders.length === 1 ? leaders[0][0] : null;
+    const eligibleVoters = [...room.players.values()].filter((player) => player.alive);
+    const participant = ({ id, displayName, avatar }: Player): VoteParticipant => ({
+      playerId: id,
+      name: displayName,
+      avatar
+    });
+    const totals = eligibleVoters
+      .map((player) => ({
+        ...participant(player),
+        votes: counts.get(player.id) ?? 0
+      }))
+      .sort((left, right) => right.votes - left.votes);
+    const noVotes = eligibleVoters.filter((player) => !room.votes.has(player.id)).map(participant);
+    const abstained = eligibleVoters
+      .filter((player) => room.votes.has(player.id) && room.votes.get(player.id) === null)
+      .map(participant);
+    const result: VoteResult = {
+      day: room.day,
+      startedAt: room.voteStartedAt ?? this.clock.now(),
+      resolvedAt: this.clock.now(),
+      totals,
+      noVotes,
+      abstained,
+      highestVotes: highest,
+      tied: highest > 0 && leaders.length > 1,
+      eliminatedPlayerId: eliminatedId
+    };
+    room.voteHistory.push(result);
+    if (room.voteHistory.length > 50) room.voteHistory.splice(0, room.voteHistory.length - 50);
+    room.voteStartedAt = null;
     room.votes.clear();
     if (eliminatedId) {
       const eliminated = room.players.get(eliminatedId);
@@ -693,6 +743,7 @@ export class RoomManager {
     this.clearTimer(room.code);
     room.phase = "vote";
     room.votes.clear();
+    room.voteStartedAt = this.clock.now();
     this.addEvent(room, "Thời gian biểu quyết bắt đầu.");
     this.schedule(room, PHASE_DURATION_MS.vote!, () => this.resolveVote(room));
     this.broadcastRoom(room);
@@ -790,6 +841,8 @@ export class RoomManager {
     if (continuation === "finish-night") {
       room.phase = "day";
       room.day += 1;
+      room.wolfTargetPlayerId = null;
+      room.wolfVictimPlayerId = null;
       this.addEvent(room, `Ngày ${room.day} bắt đầu.`);
       this.schedule(room, PHASE_DURATION_MS.day!, () => this.beginVote(room));
       this.broadcastRoom(room);
@@ -823,8 +876,9 @@ export class RoomManager {
     room.nightActions.clear();
     room.witchActions.clear();
     room.votes.clear();
+    room.voteStartedAt = null;
+    room.wolfTargetPlayerId = null;
     room.wolfVictimPlayerId = null;
-    room.lastWolfVictimPlayerId = null;
     this.addEvent(room, `Đêm ${room.day} bắt đầu.`);
     this.schedule(room, PHASE_DURATION_MS.night!, () => this.resolveNight(room));
     this.broadcastRoom(room);
@@ -835,6 +889,8 @@ export class RoomManager {
     room.phase = "ended";
     room.winner = winner;
     room.phaseEndsAt = null;
+    room.wolfTargetPlayerId = null;
+    room.wolfVictimPlayerId = null;
     room.activeHunterPlayerId = null;
     room.returnedPlayerIds.clear();
     for (const player of room.players.values()) player.returnedAfterGame = false;
@@ -852,8 +908,8 @@ export class RoomManager {
     room.nightActions.clear();
     room.witchActions.clear();
     room.votes.clear();
+    room.wolfTargetPlayerId = null;
     room.wolfVictimPlayerId = null;
-    room.lastWolfVictimPlayerId = null;
     room.lovers = null;
     room.loversAreDifferentTeams = false;
     room.deathQueue = [];
@@ -976,8 +1032,8 @@ export class RoomManager {
       ...(viewer.role === "guard" && viewer.lastProtectedPlayerId
         ? { ownLastProtectedPlayerId: viewer.lastProtectedPlayerId }
         : {}),
-      ...(viewer.role === "wolf" && viewer.alive && room.phase === "vote" && room.lastWolfVictimPlayerId
-        ? { wolfVoteTargetPlayerId: room.lastWolfVictimPlayerId }
+      ...(isWolfTeamRole(viewer.role) && viewer.alive && room.phase === "night" && room.wolfTargetPlayerId
+        ? { wolfTargetPlayerId: room.wolfTargetPlayerId }
         : {}),
       ...(ownLoverPlayerId && room.lovers?.includes(viewer.id) ? { ownLoverPlayerId } : {}),
       ownActionComplete:
@@ -993,7 +1049,7 @@ export class RoomManager {
               ownWitchState: {
                 healAvailable: viewer.witchHealAvailable,
                 poisonAvailable: viewer.witchPoisonAvailable,
-                wolfVictimPlayerId: room.phase === "night" ? room.wolfVictimPlayerId : null,
+                wolfAttackPending: room.phase === "night" && room.wolfVictimPlayerId !== null,
                 canUseBothPotions: room.rules.witchCanUseBothPotions,
               },
           }
@@ -1005,27 +1061,23 @@ export class RoomManager {
       ownReturned: viewer.returnedAfterGame,
       returnedCount: room.returnedPlayerIds.size,
       returnRequired: room.players.size,
-      ...(viewer.role === "wolf" && viewer.alive && room.phase !== "ended"
-        ? { wolfTeammateIds: playerList.filter((player) => player.alive && player.role === "wolf").map((player) => player.id) }
+      ...(isWolfTeamRole(viewer.role) && viewer.alive && room.phase !== "ended"
+        ? { wolfTeammateIds: playerList.filter((player) => player.alive && isWolfTeamRole(player.role)).map((player) => player.id) }
         : {}),
       ownVote: room.votes.get(viewer.id) ?? null,
       ownHasVoted: room.votes.has(viewer.id),
-      votesReceived: this.voteCounts(room),
+      voteHistory: room.voteHistory.map((result) => ({
+        ...result,
+        totals: result.totals.map((entry) => ({ ...entry })),
+        noVotes: result.noVotes.map((entry) => ({ ...entry })),
+        abstained: result.abstained.map((entry) => ({ ...entry }))
+      })),
       messages: visibleMessages,
       events: [...room.events],
       phaseEndsAt: room.phaseEndsAt,
       winner: room.winner,
     };
     return state;
-  }
-
-  private voteCounts(room: Room): Record<string, number> {
-    const counts: Record<string, number> = {};
-    for (const [voterId, targetId] of room.votes) {
-      if (!room.players.get(voterId)?.alive || !targetId || !room.players.get(targetId)?.alive) continue;
-      counts[targetId] = (counts[targetId] ?? 0) + 1;
-    }
-    return counts;
   }
 
   private addEvent(room: Room, text: string) {

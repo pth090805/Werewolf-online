@@ -121,6 +121,60 @@ async function connectClient() {
   return socket;
 }
 
+async function createVotingRoom(name, { protectNightVictim = true, roleCounts } = {}) {
+  const sockets = [];
+  for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());
+
+  const created = await request(sockets[0], "room:create", { name, capacity: 6, playerName: `${name} 1` });
+  assert.equal(created.ok, true, JSON.stringify(created));
+  const code = created.value.room.code;
+  const playerIds = [created.value.playerId];
+  for (let index = 1; index < sockets.length; index += 1) {
+    const joined = await request(sockets[index], "room:join", { code, playerName: `${name} ${index + 1}` });
+    assert.equal(joined.ok, true, JSON.stringify(joined));
+    playerIds.push(joined.value.playerId);
+  }
+
+  const configuredRoles = roleCounts ?? {
+    wolf: 1,
+    seer: 0,
+    guard: protectNightVictim ? 1 : 0,
+    witch: 0,
+    hunter: 0,
+    cupid: 0,
+    cursed: 0,
+    villager: protectNightVictim ? 4 : 5
+  };
+  const configured = await request(sockets[0], "room:update-settings", {
+    capacity: 6,
+    rolePreset: "custom",
+    roleCounts: configuredRoles,
+    rules: {
+      witchCanUseBothPotions: false,
+      cupidCanChooseSelf: false,
+      hunterMaySkipShot: true
+    }
+  });
+  assert.equal(configured.ok, true, JSON.stringify(configured));
+  for (const socket of sockets) assert.equal((await request(socket, "player:ready", { ready: true })).ok, true);
+  assert.equal((await request(sockets[0], "game:start")).ok, true);
+  const nightStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "night")));
+  const roles = nightStates.map((state) => state.ownRole);
+  const wolfIndex = roles.indexOf("wolf");
+  const victimIndex = roles.findIndex((role, index) => role === "villager" && index !== 0);
+  const victimId = playerIds[victimIndex];
+  assert.equal((await request(sockets[wolfIndex], "game:night-action", { targetPlayerId: victimId })).ok, true);
+  if (configuredRoles.guard > 0) {
+    const guardIndex = roles.indexOf("guard");
+    assert.equal((await request(sockets[guardIndex], "game:night-action", { targetPlayerId: victimId })).ok, true);
+  }
+  const dayStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "day")));
+  assert.equal(dayStates[0].players.find((player) => player.id === victimId)?.alive, configuredRoles.guard > 0);
+  assert.equal((await request(sockets[0], "game:advance")).ok, true);
+  const voteStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
+  return { sockets, playerIds, roles, victimId, voteStates };
+}
+
 before(async () => {
   httpServer = createServer(createApp());
   ioServer = attachRealtime(httpServer, clock);
@@ -657,7 +711,7 @@ test("witch can heal in a later round after using poison", async () => {
   assert.equal(secondDay[witchIndex].players.find((player) => player.id === secondTargetId)?.alive, true);
 });
 
-test("split wolf targets kill one random target and only wolves see it during voting", async () => {
+test("split wolf targets resolve as before and no private target marker survives into voting", async () => {
   const sockets = [];
   for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());
   const created = await request(sockets[0], "room:create", {
@@ -706,11 +760,8 @@ test("split wolf targets kill one random target and only wolves see it during vo
   assert.equal((await request(sockets[0], "game:advance")).ok, true);
   const voteStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
   for (const state of voteStates) {
-    if (state.ownRole === "wolf") {
-      assert.equal(state.wolfVoteTargetPlayerId, deadTargets[0]);
-    } else {
-      assert.equal("wolfVoteTargetPlayerId" in state, false);
-    }
+    assert.equal("wolfTargetPlayerId" in state, false);
+    assert.equal("wolfVoteTargetPlayerId" in state, false);
   }
 
   const villagerIndex = voteStates.findIndex((state, index) =>
@@ -723,4 +774,243 @@ test("split wolf targets kill one random target and only wolves see it during vo
     (state) => state.phase === "vote" && state.ownHasVoted && state.ownVote === wolfId
   );
   assert.equal(votedState.ownVote, wolfId);
+});
+
+test("living wolves see and can revise their shared target without exposing it to other roles", async () => {
+  const sockets = [];
+  for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());
+  const created = await request(sockets[0], "room:create", {
+    name: "Private Wolf Target",
+    capacity: 6,
+    playerName: "Private 1"
+  });
+  assert.equal(created.ok, true);
+  const code = created.value.room.code;
+  const playerIds = [created.value.playerId];
+  for (let index = 1; index < sockets.length; index += 1) {
+    const joined = await request(sockets[index], "room:join", { code, playerName: `Private ${index + 1}` });
+    assert.equal(joined.ok, true);
+    playerIds.push(joined.value.playerId);
+  }
+  assert.equal((await request(sockets[0], "room:update-settings", {
+    capacity: 6,
+    rolePreset: "custom",
+    roleCounts: {
+      wolf: 2, seer: 1, guard: 1, witch: 1, hunter: 0, cupid: 0, cursed: 0, villager: 1
+    },
+    rules: { witchCanUseBothPotions: false, cupidCanChooseSelf: false, hunterMaySkipShot: true }
+  })).ok, true);
+  for (const socket of sockets) assert.equal((await request(socket, "player:ready", { ready: true })).ok, true);
+  assert.equal((await request(sockets[0], "game:start")).ok, true);
+
+  const nightStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "night")));
+  const wolfIndices = nightStates.flatMap((state, index) => state.ownRole === "wolf" ? [index] : []);
+  const targetIndices = nightStates.flatMap((state, index) =>
+    !wolfIndices.includes(index) ? [index] : []
+  );
+  assert.equal(wolfIndices.length, 2);
+  assert.ok(targetIndices.length >= 2);
+  const targetA = playerIds[targetIndices[0]];
+  const targetB = playerIds[targetIndices[1]];
+
+  assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", { targetPlayerId: targetA })).ok, true);
+  const wolfBFirstView = await waitForState(
+    sockets[wolfIndices[1]],
+    (state) => state.phase === "night" && state.wolfTargetPlayerId === targetA
+  );
+  assert.equal(wolfBFirstView.wolfTargetPlayerId, targetA);
+
+  assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", { targetPlayerId: targetB })).ok, true);
+  const wolfBUpdatedView = await waitForState(
+    sockets[wolfIndices[1]],
+    (state) => state.phase === "night" && state.wolfTargetPlayerId === targetB
+  );
+  assert.equal(wolfBUpdatedView.wolfTargetPlayerId, targetB);
+
+  assert.equal((await request(sockets[wolfIndices[1]], "game:night-action", { targetPlayerId: targetA })).ok, true);
+  assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", { targetPlayerId: targetA })).ok, true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const liveStates = sockets.map((socket) => latestStates.get(socket.id));
+  for (const index of wolfIndices) assert.equal(liveStates[index].wolfTargetPlayerId, targetA);
+  for (const [index, state] of liveStates.entries()) {
+    if (wolfIndices.includes(index)) continue;
+    assert.equal("wolfTargetPlayerId" in state, false);
+  }
+  const witchIndex = nightStates.findIndex((state) => state.ownRole === "witch");
+  assert.equal("wolfTargetPlayerId" in liveStates[witchIndex], false);
+  assert.equal(liveStates[witchIndex].ownWitchState.wolfAttackPending, true);
+  assert.equal("wolfVictimPlayerId" in liveStates[witchIndex].ownWitchState, false);
+
+  const seerIndex = nightStates.findIndex((state) => state.ownRole === "seer");
+  const guardIndex = nightStates.findIndex((state) => state.ownRole === "guard");
+  assert.equal((await request(sockets[seerIndex], "game:night-action", { targetPlayerId: targetB })).ok, true);
+  assert.equal((await request(sockets[guardIndex], "game:night-action", { targetPlayerId: targetB })).ok, true);
+  assert.equal((await request(sockets[witchIndex], "game:witch-action", {
+    save: false,
+    poisonTargetPlayerId: null
+  })).ok, true);
+  const dayStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "day")));
+  assert.ok(dayStates.every((state) => !("wolfTargetPlayerId" in state)));
+});
+
+test("a cursed player who turns wolf receives the private shared target next night", async () => {
+  const sockets = [];
+  for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());
+  const created = await request(sockets[0], "room:create", {
+    name: "Cursed Wolf Target",
+    capacity: 6,
+    playerName: "Cursed 1"
+  });
+  assert.equal(created.ok, true);
+  const code = created.value.room.code;
+  const playerIds = [created.value.playerId];
+  for (let index = 1; index < sockets.length; index += 1) {
+    const joined = await request(sockets[index], "room:join", { code, playerName: `Cursed ${index + 1}` });
+    assert.equal(joined.ok, true);
+    playerIds.push(joined.value.playerId);
+  }
+  assert.equal((await request(sockets[0], "room:update-settings", {
+    capacity: 6,
+    rolePreset: "custom",
+    roleCounts: {
+      wolf: 1, seer: 0, guard: 0, witch: 0, hunter: 0, cupid: 0, cursed: 1, villager: 4
+    },
+    rules: { witchCanUseBothPotions: false, cupidCanChooseSelf: false, hunterMaySkipShot: true }
+  })).ok, true);
+  for (const socket of sockets) assert.equal((await request(socket, "player:ready", { ready: true })).ok, true);
+  assert.equal((await request(sockets[0], "game:start")).ok, true);
+  const firstNight = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "night")));
+  const wolfIndex = firstNight.findIndex((state) => state.ownRole === "wolf");
+  const cursedIndex = firstNight.findIndex((state) => state.ownRole === "cursed");
+  assert.equal((await request(sockets[wolfIndex], "game:night-action", {
+    targetPlayerId: playerIds[cursedIndex]
+  })).ok, true);
+  const firstDay = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "day")));
+  assert.equal(firstDay[cursedIndex].ownRole, "wolf");
+  assert.ok(firstDay[cursedIndex].wolfTeammateIds.includes(playerIds[wolfIndex]));
+  assert.ok(firstDay.every((state) => !("wolfTargetPlayerId" in state)));
+
+  assert.equal((await request(sockets[0], "game:advance")).ok, true);
+  await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
+  for (const socket of sockets) assert.equal((await request(socket, "game:vote", { targetPlayerId: null })).ok, true);
+  const secondNight = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "night")));
+  const convertedWolfView = secondNight[cursedIndex];
+  assert.equal(convertedWolfView.ownRole, "wolf");
+  const targetId = playerIds.find((id, index) =>
+    index !== wolfIndex && index !== cursedIndex && secondNight[index].players.find((player) => player.id === id)?.alive
+  );
+  assert.ok(targetId);
+  assert.equal((await request(sockets[wolfIndex], "game:night-action", { targetPlayerId: targetId })).ok, true);
+  const convertedWolfUpdate = await waitForState(
+    sockets[cursedIndex],
+    (state) => state.phase === "night" && state.wolfTargetPlayerId === targetId
+  );
+  assert.equal(convertedWolfUpdate.wolfTargetPlayerId, targetId);
+});
+
+test("live votes stay private and a completed tie publishes only aggregate results", async () => {
+  const { sockets, playerIds } = await createVotingRoom("Private Ballot");
+  const firstVote = await request(sockets[0], "game:vote", { targetPlayerId: playerIds[1] });
+  assert.equal(firstVote.ok, true);
+  const visibleStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
+  for (const [index, state] of visibleStates.entries()) {
+    assert.equal("votesReceived" in state, false);
+    assert.deepEqual(state.voteHistory, []);
+    assert.equal(state.ownHasVoted, index === 0);
+    assert.equal(state.ownVote, index === 0 ? playerIds[1] : null);
+  }
+
+  assert.equal((await request(sockets[0], "game:vote", { targetPlayerId: playerIds[2] })).ok, true);
+  assert.equal((await request(sockets[0], "game:vote", { targetPlayerId: playerIds[1] })).ok, true);
+  const ballots = [playerIds[1], playerIds[0], playerIds[0], playerIds[1], null, null];
+  for (let index = 1; index < sockets.length; index += 1) {
+    assert.equal((await request(sockets[index], "game:vote", { targetPlayerId: ballots[index] })).ok, true);
+  }
+
+  const resolvedStates = await Promise.all(sockets.map((socket) =>
+    waitForState(socket, (state) => state.phase !== "vote" && state.voteHistory.length === 1)
+  ));
+  const result = resolvedStates[0].voteHistory[0];
+  for (const state of resolvedStates) assert.deepEqual(state.voteHistory, [result]);
+  assert.equal(result.tied, true);
+  assert.equal(result.highestVotes, 2);
+  assert.equal(result.eliminatedPlayerId, null);
+  assert.deepEqual(result.noVotes, []);
+  assert.deepEqual(result.abstained.map((player) => player.playerId).sort(), playerIds.slice(4).sort());
+  assert.deepEqual(
+    result.totals.filter((entry) => entry.votes === 2).map((entry) => entry.playerId).sort(),
+    playerIds.slice(0, 2).sort()
+  );
+  assert.ok(result.totals.every((entry) => !("voterId" in entry) && !("targetPlayerId" in entry)));
+});
+
+test("votes at or after the server deadline are rejected and missing ballots are recorded", async () => {
+  const { sockets, playerIds, voteStates } = await createVotingRoom("Deadline Ballot");
+  assert.equal((await request(sockets[0], "game:vote", { targetPlayerId: playerIds[1] })).ok, true);
+  const deadline = voteStates[0].phaseEndsAt;
+  assert.ok(deadline);
+  clock.currentTime = deadline;
+
+  const lateVote = await request(sockets[1], "game:vote", { targetPlayerId: playerIds[2] });
+  assert.equal(lateVote.ok, false);
+  assert.match(lateVote.error, /thời gian biểu quyết đã kết thúc/i);
+  const resolvedStates = await Promise.all(sockets.map((socket) =>
+    waitForState(socket, (state) => state.voteHistory.length === 1)
+  ));
+  const result = resolvedStates[0].voteHistory[0];
+  assert.equal(result.resolvedAt, deadline);
+  assert.equal(result.totals.find((entry) => entry.playerId === playerIds[1])?.votes, 1);
+  assert.equal(result.totals.find((entry) => entry.playerId === playerIds[2])?.votes, 0);
+  assert.equal(result.noVotes.length, 5);
+  assert.equal(result.eliminatedPlayerId, playerIds[1]);
+});
+
+test("dead players cannot vote during a live ballot", async () => {
+  const { sockets, playerIds, victimId, voteStates } = await createVotingRoom("Dead Voter", { protectNightVictim: false });
+  const victimIndex = playerIds.indexOf(victimId);
+  const targetId = voteStates[0].players.find((player) => player.alive && player.id !== victimId)?.id;
+  assert.ok(targetId);
+
+  const rejected = await request(sockets[victimIndex], "game:vote", { targetPlayerId: targetId });
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.error, /người đã chết không thể bỏ phiếu/i);
+  const statesAfterAttempt = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
+  assert.ok(statesAfterAttempt.every((state) => state.voteHistory.length === 0));
+});
+
+test("voting out a hunter publishes the tally before the hunter action", async () => {
+  const { sockets, playerIds, roles, voteStates } = await createVotingRoom("Hunter Ballot", {
+    protectNightVictim: false,
+    roleCounts: {
+      wolf: 1,
+      seer: 0,
+      guard: 0,
+      witch: 0,
+      hunter: 1,
+      cupid: 0,
+      cursed: 0,
+      villager: 4
+    }
+  });
+  const hunterIndex = roles.indexOf("hunter");
+  const wolfIndex = roles.indexOf("wolf");
+  const hunterId = playerIds[hunterIndex];
+  const wolfId = playerIds[wolfIndex];
+  for (const [index, socket] of sockets.entries()) {
+    if (!voteStates[index].players.find((player) => player.id === playerIds[index])?.alive) continue;
+    const targetPlayerId = index === hunterIndex ? wolfId : hunterId;
+    assert.equal((await request(socket, "game:vote", { targetPlayerId })).ok, true);
+  }
+
+  const hunterStates = await Promise.all(sockets.map((socket) =>
+    waitForState(socket, (state) => state.phase === "hunter" && state.voteHistory.length === 1)
+  ));
+  assert.ok(hunterStates.every((state) => state.voteHistory[0].eliminatedPlayerId === hunterId));
+  assert.equal(hunterStates[hunterIndex].ownHunterActionPending, true);
+  assert.equal(hunterStates[0].voteHistory[0].totals.find((entry) => entry.playerId === hunterId)?.votes, 4);
+  assert.equal((await request(sockets[hunterIndex], "game:hunter-action", { targetPlayerId: wolfId })).ok, true);
+  const aftermath = await Promise.all(sockets.map((socket) =>
+    waitForState(socket, (state) => state.phase === "ended" || state.phase === "night")
+  ));
+  assert.ok(aftermath.every((state) => state.voteHistory.length === 1));
 });

@@ -1,5 +1,4 @@
 import {
-  ArrowDown,
   ArrowLeft,
   Check,
   Clipboard,
@@ -9,9 +8,11 @@ import {
   FlaskConical,
   Heart,
   Moon,
+  PawPrint,
   Send,
   Shield,
   Skull,
+  Sparkles,
   Sun,
   Users,
   Vote,
@@ -19,62 +20,38 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChatChannel, PlayerRole } from "@werewolf/shared";
+import { ROLE_DEFINITIONS, type ChatChannel, type PlayerRole, type RoleDefinition, type RoleFaction } from "@werewolf/shared";
 import type { useRoomGame } from "../hooks/useRoomGame";
 import type { Theme } from "../hooks/useTheme";
+import { RoleRevealAnimation } from "./RoleRevealAnimation";
 import { RoleConfigurator } from "./RoleConfigurator";
+import { VoteResultsPanel } from "./VoteResultsPanel";
+import { GameTable } from "./GameTable";
+import { GameAudioControls, GameAudioManager, useGameAudio } from "./GameAudioManager";
 
 type GameSession = ReturnType<typeof useRoomGame>;
 
-const roleInfo: Record<PlayerRole, { title: string; team: string; description: string; icon: LucideIcon }> = {
-  villager: {
-    title: "Dân làng",
-    team: "PHE DÂN",
-    description: "Không có kỹ năng ban đêm. Dùng suy luận và lá phiếu để tìm Ma Sói.",
-    icon: Users
-  },
-  wolf: {
-    title: "Ma Sói",
-    team: "PHE SÓI",
-    description: "Ban đêm, cùng Sói chọn một người để cắn. Ban ngày hãy hòa vào dân làng.",
-    icon: Skull
-  },
-  seer: {
-    title: "Tiên tri",
-    team: "PHE DÂN",
-    description: "Mỗi đêm chọn một người để điều tra. Kết quả chỉ mình bạn nhìn thấy.",
-    icon: Moon
-  },
-  guard: {
-    title: "Bảo vệ",
-    team: "PHE DÂN",
-    description: "Mỗi đêm bảo vệ một người khỏi Sói. Không thể bảo vệ cùng một người hai đêm liên tiếp.",
-    icon: Shield
-  },
-  witch: {
-    title: "Phù thủy",
-    team: "PHE DÂN",
-    description: "Có một bình cứu và một bình độc, mỗi bình chỉ dùng một lần trong ván.",
-    icon: FlaskConical
-  },
-  hunter: {
-    title: "Thợ săn",
-    team: "PHE DÂN",
-    description: "Khi chết, được chọn một người còn sống để bắn.",
-    icon: Crosshair
-  },
-  cupid: {
-    title: "Cupid",
-    team: "PHE DÂN",
-    description: "Đêm đầu tiên ghép đôi hai người; nếu khác phe, họ cùng thắng khi là hai người cuối.",
-    icon: Heart
-  },
-  cursed: {
-    title: "Dân làng bị nguyền",
-    team: "PHE DÂN",
-    description: "Nếu bị Sói tấn công, hóa thành Ma Sói thay vì chết.",
-    icon: WandSparkles
-  }
+const roleIcons: Partial<Record<PlayerRole, LucideIcon>> = {
+  villager: Users,
+  wolf: Skull,
+  seer: Moon,
+  guard: Shield,
+  witch: FlaskConical,
+  hunter: Crosshair,
+  cupid: Heart,
+  cursed: WandSparkles
+};
+
+function factionIcon(faction: RoleFaction): LucideIcon {
+  if (faction === "wolves") return PawPrint;
+  if (faction === "neutral") return Sparkles;
+  return Users;
+}
+
+function getRoleInfo(role: PlayerRole): RoleDefinition & { icon: LucideIcon } {
+  const definition = ROLE_DEFINITIONS.find((item) => item.id === role);
+  if (!definition) throw new Error(`Missing public role definition for ${role}.`);
+  return { ...definition, icon: roleIcons[role] ?? factionIcon(definition.faction) };
 }
 
 function phaseLabel(phase: string, day: number) {
@@ -101,7 +78,7 @@ function channelName(channel: ChatChannel) {
 }
 
 function formatRole(role: PlayerRole) {
-  return roleInfo[role].title;
+  return getRoleInfo(role).title;
 }
 
 export function RoomScreen({
@@ -113,18 +90,39 @@ export function RoomScreen({
   theme: Theme;
   onToggleTheme: () => void;
 }) {
+  return (
+    <GameAudioManager room={game.room} playerId={game.playerId}>
+      <RoomScreenContent game={game} theme={theme} onToggleTheme={onToggleTheme} />
+    </GameAudioManager>
+  );
+}
+
+function RoomScreenContent({
+  game,
+  theme,
+  onToggleTheme
+}: {
+  game: GameSession;
+  theme: Theme;
+  onToggleTheme: () => void;
+}) {
+  const { playCue, newlyDeadPlayerIds } = useGameAudio();
   const { room, playerId } = game;
   const [now, setNow] = useState(performance.now());
   const [showDiscussionEnded, setShowDiscussionEnded] = useState(false);
   const previousPhase = useRef<string | null>(null);
   const [message, setMessage] = useState("");
   const [selectedPlayer, setSelectedPlayer] = useState<string | null>(null);
+  const [selectedVoteTarget, setSelectedVoteTarget] = useState<string | null | undefined>(undefined);
+  const [voteSubmitting, setVoteSubmitting] = useState(false);
+  const [voteReceipt, setVoteReceipt] = useState<{ avatar: string; name: string | null } | null>(null);
   const [witchSave, setWitchSave] = useState(false);
   const [witchPoisonTarget, setWitchPoisonTarget] = useState<string | null>(null);
   const [cupidFirst, setCupidFirst] = useState("");
   const [cupidSecond, setCupidSecond] = useState("");
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const [showRoleReveal, setShowRoleReveal] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(performance.now()), 1000);
@@ -134,7 +132,35 @@ export function RoomScreen({
   useEffect(() => {
     setWitchSave(false);
     setWitchPoisonTarget(null);
+    setSelectedPlayer(null);
   }, [room?.code, room?.day, room?.phase]);
+
+  useEffect(() => {
+    if (room?.phase === "vote") {
+      setSelectedVoteTarget(room.ownHasVoted ? room.ownVote : undefined);
+      setVoteSubmitting(false);
+    } else {
+      setSelectedVoteTarget(undefined);
+    }
+  }, [room?.code, room?.phase, room?.ownVote, room?.ownHasVoted]);
+
+  useEffect(() => {
+    if (!voteReceipt) return;
+    const timer = window.setTimeout(() => setVoteReceipt(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [voteReceipt]);
+
+  useEffect(() => {
+    if (!room?.code || !playerId) return;
+    const revealKey = `werewolf.role-reveal.v1:${room.code}:${playerId}`;
+    if (room.phase === "lobby") {
+      sessionStorage.removeItem(revealKey);
+      setShowRoleReveal(false);
+      return;
+    }
+    if (!room.ownRole) return;
+    setShowRoleReveal(sessionStorage.getItem(revealKey) !== "acknowledged");
+  }, [room?.code, room?.phase, room?.ownRole, playerId]);
 
   const me = room?.players.find((player) => player.id === playerId);
   const channel = room && me ? chatChannel(room, me.alive) : null;
@@ -164,7 +190,9 @@ export function RoomScreen({
     );
   }
 
-  const role = room.ownRole ? roleInfo[room.ownRole] : null;
+  const role = room.ownRole ? getRoleInfo(room.ownRole) : null;
+  const voteHistory = Array.isArray(room.voteHistory) ? room.voteHistory : [];
+  const latestVoteResult = voteHistory[voteHistory.length - 1] ?? null;
   const isHost = me.id === room.hostPlayerId;
   const readyCount = room.players.filter((player) => player.ready && player.online).length;
   const alivePlayers = room.players.filter((player) => player.alive);
@@ -193,9 +221,18 @@ export function RoomScreen({
     setSelectedPlayer(targetId);
     if (room.phase === "night" && room.ownRole && ["wolf", "seer"].includes(room.ownRole)) {
       await game.nightAction(targetId);
-    } else if (room.phase === "vote") {
-      await game.vote(targetId);
     }
+  };
+
+  const confirmVote = async () => {
+    if (selectedVoteTarget === undefined || voteSubmitting || secondsLeft === 0) return;
+    setVoteSubmitting(true);
+    const accepted = await game.vote(selectedVoteTarget);
+    setVoteSubmitting(false);
+    if (!accepted) return;
+    playCue("vote");
+    const target = alivePlayers.find((player) => player.id === selectedVoteTarget);
+    setVoteReceipt({ avatar: target?.avatar ?? "—", name: target?.name ?? null });
   };
 
   return (
@@ -209,6 +246,7 @@ export function RoomScreen({
           <span className="brand-name">WEREWOLF<span>ONLINE</span></span>
         </a>
         <div className="room-top-actions">
+          <GameAudioControls />
           <button
             className="theme-toggle"
             type="button"
@@ -248,6 +286,13 @@ export function RoomScreen({
 
           {game.error && <p className="room-alert" role="alert">{game.error}</p>}
           {!game.connected && <p className="room-alert" role="status">Mất kết nối. Đang thử kết nối lại; đừng đóng trang này.</p>}
+          {voteReceipt && (
+            <div className="vote-receipt-toast" role="status">
+              <span className="vote-receipt-icon"><Vote size={17} /></span>
+              <span><strong>BẠN ĐÃ BỎ PHIẾU</strong><small>{voteReceipt.name ? `Lá phiếu đã được gửi đến ${voteReceipt.name}` : "Bạn đã chọn bỏ phiếu trắng"}</small></span>
+              <span className="vote-receipt-destination">{voteReceipt.avatar}</span>
+            </div>
+          )}
 
           {room.phase === "lobby" ? (
             <section className="room-panel lobby-panel">
@@ -305,6 +350,7 @@ export function RoomScreen({
               <p className="section-kicker">VÁN CHƠI ĐÃ KHÉP LẠI</p>
               <h2>{room.winner === "village" ? "Dân làng chiến thắng" : room.winner === "lovers" ? "Cặp đôi chiến thắng" : "Ma Sói chiến thắng"}</h2>
               <p>Tất cả vai trò đã được hé lộ.</p>
+              {latestVoteResult && <VoteResultsPanel result={latestVoteResult} />}
               <div className="revealed-roles">
                 {room.players.map((player) => (
                   <div className="revealed-player" key={player.id}>
@@ -351,11 +397,22 @@ export function RoomScreen({
                 <p className="discussion-ended" role="status">THỜI GIAN THẢO LUẬN ĐÃ KẾT THÚC</p>
               )}
 
+              <GameTable
+                players={room.players}
+                phase={room.phase}
+                selfPlayerId={me.id}
+                wolfTeammateIds={room.wolfTeammateIds}
+                wolfTargetPlayerId={room.wolfTargetPlayerId}
+                ownVoteSelection={room.phase === "vote" && typeof selectedVoteTarget === "string" ? selectedVoteTarget : undefined}
+                ownLoverPlayerId={room.ownLoverPlayerId}
+                newlyDeadPlayerIds={newlyDeadPlayerIds}
+              />
+
               {role && (
                 <section className="role-card">
                   <div className="role-card-icon"><role.icon size={22} /></div>
                   <div>
-                    <span>{role.team}</span>
+                    <span>{role.factionName.toLocaleUpperCase("vi")}</span>
                     <h2>Vai trò của bạn: {role.title}</h2>
                     <p>{role.description}</p>
                     {room.ownLoverPlayerId && (
@@ -381,21 +438,22 @@ export function RoomScreen({
                 <section className="room-panel action-panel">
                   <div className="panel-heading">
                     <div><h2>{room.ownRole === "wolf" ? "Chọn nạn nhân" : room.ownRole === "seer" ? "Chọn người điều tra" : "Chọn người bảo vệ"}</h2>
-                      <p>Chỉ bạn nhìn thấy lựa chọn này.</p></div>
+                      <p>{room.ownRole === "wolf" ? "Mục tiêu đồng bộ riêng giữa các Sói; bạn có thể đổi khi đêm vẫn đang diễn ra." : "Chỉ bạn nhìn thấy lựa chọn này."}</p></div>
                   </div>
                   <div className="action-targets">
                     {(room.ownRole === "guard" ? alivePlayers : availableTargets).map((player) => {
                       const wasProtectedLastNight = room.ownRole === "guard" && player.id === guardPreviousTarget;
                       return (
                         <button
-                          className={`target-card ${selectedPlayer === player.id ? "is-selected" : ""} ${wasProtectedLastNight ? "is-disabled" : ""}`}
-                          disabled={room.ownActionComplete || wasProtectedLastNight}
+                          className={`target-card ${selectedPlayer === player.id ? "is-selected" : ""} ${room.ownRole === "wolf" && room.wolfTargetPlayerId === player.id ? "is-wolf-target" : ""} ${wasProtectedLastNight ? "is-disabled" : ""}`}
+                          disabled={(room.ownActionComplete && room.ownRole !== "wolf") || wasProtectedLastNight}
                           key={player.id}
                           type="button"
                           onClick={() => void selectTarget(player.id)}
                         >
                           <span>{player.avatar}</span><strong>{player.name}</strong>
                           {selectedPlayer === player.id && <Check size={14} />}
+                          {room.ownRole === "wolf" && room.wolfTargetPlayerId === player.id && <span className="wolf-vote-marker"><PawPrint size={13} /> Sói đang nhắm</span>}
                           {wasProtectedLastNight && <small>Không thể bảo vệ người này vì đã được bảo vệ ở đêm trước</small>}
                         </button>
                       );
@@ -417,16 +475,16 @@ export function RoomScreen({
                 <section className="room-panel action-panel special-action-panel">
                   <div className="panel-heading">
                     <div><h2>Dùng thuốc</h2><p>
-                      {room.ownWitchState.wolfVictimPlayerId
-                        ? `Sói nhắm vào ${room.players.find((player) => player.id === room.ownWitchState?.wolfVictimPlayerId)?.name ?? "một người"}.`
-                        : "Đang chờ Ma Sói chọn mục tiêu."}
+                      {room.ownWitchState.wolfAttackPending
+                        ? "Sói đã chọn mục tiêu. Danh tính được giữ kín; bạn có thể cân nhắc dùng bình cứu."
+                        : "Đang chờ Ma Sói thống nhất mục tiêu."}
                     </p></div>
                     {room.ownActionComplete && <span className="action-done"><Check size={14} /> Đã chọn</span>}
                   </div>
                   <label className="special-choice">
                     <input
                       checked={witchSave}
-                      disabled={!room.ownWitchState.healAvailable || !room.ownWitchState.wolfVictimPlayerId || room.ownActionComplete}
+                      disabled={!room.ownWitchState.healAvailable || !room.ownWitchState.wolfAttackPending || room.ownActionComplete}
                       type="checkbox"
                       onChange={(event) => setWitchSave(event.target.checked)}
                     />
@@ -506,26 +564,84 @@ export function RoomScreen({
               )}
 
               {room.phase === "vote" && me.alive && (
-                <section className="room-panel action-panel">
-                  <div className="panel-heading"><div><h2>Bỏ phiếu treo cổ</h2><p>Lá phiếu của bạn được giữ kín.</p></div>
-                    {room.ownHasVoted && <span className="action-done"><Check size={14} /> Đã bỏ phiếu</span>}
+                <section className="room-panel vote-panel">
+                  <header className="vote-panel-heading">
+                    <div>
+                      <p className="section-kicker">NGÀY {room.day} · DÂN LÀNG QUYẾT ĐỊNH</p>
+                      <h2>THỜI GIAN BIỂU QUYẾT</h2>
+                      <p>Chọn một người còn sống để treo cổ. Phiếu của bạn được giữ kín; vòng sẽ kết thúc khi mọi người đã bỏ phiếu hoặc hết giờ.</p>
+                    </div>
+                    <div className="vote-live-stats">
+                      <span className={`vote-countdown ${secondsLeft !== null && secondsLeft <= 10 ? "is-urgent" : ""}`}>
+                        <small>CÒN LẠI</small>
+                        <strong>{secondsLeft === null ? "--:--" : `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`}</strong>
+                      </span>
+                      <span className="vote-alive-count"><Users size={15} /><strong>{alivePlayers.length}</strong><small>còn sống</small></span>
+                    </div>
+                  </header>
+                  <div className="vote-private-status" role="status">
+                    <Shield size={16} />
+                    <span>{room.ownHasVoted ? "BẠN ĐÃ BỎ PHIẾU" : "LÁ PHIẾU RIÊNG TƯ"}</span>
+                    <small>{room.ownHasVoted ? "Có thể cập nhật đến hết giờ." : "Chưa ai thấy bạn đã chọn ai."}</small>
                   </div>
-                  <div className="action-targets">
-                    {availableTargets.map((player) => (
-                      <button className={`target-card ${room.ownVote === player.id ? "is-selected" : ""}`} key={player.id} type="button" onClick={() => void game.vote(player.id)}>
-                        <span>{player.avatar}</span><strong>{player.name}<small>{room.votesReceived[player.id] ?? 0} phiếu</small></strong>
-                        {room.ownRole === "wolf" && room.wolfVoteTargetPlayerId === player.id && (
-                          <span className="wolf-vote-marker" title="Mục tiêu Sói chọn đêm qua" aria-label="Mục tiêu Sói chọn đêm qua">
-                            <ArrowDown size={16} aria-hidden="true" />
-                          </span>
-                        )}
-                        {room.ownVote === player.id && <Check size={14} />}
+                  <div className="vote-player-grid">
+                    {alivePlayers.map((player, index) => {
+                      const isMe = player.id === me.id;
+                      const isSelected = selectedVoteTarget === player.id;
+                      return (
+                        <button
+                          className={`vote-player-card ${isSelected ? "is-selected" : ""} ${isMe ? "is-self" : ""}`}
+                          disabled={isMe || secondsLeft === 0 || !game.connected}
+                          key={player.id}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedVoteTarget(player.id)}
+                        >
+                          <span className="vote-player-number">{String(index + 1).padStart(2, "0")}</span>
+                          <span className="vote-player-avatar">{player.avatar}</span>
+                          <strong>{player.name}{isMe && <small>CHÍNH BẠN</small>}</strong>
+                          <span className={`vote-player-state ${isMe ? "" : "is-alive"}`}>{isMe ? "Không thể tự chọn" : "ĐANG SỐNG"}</span>
+                          {isSelected && <span className="vote-player-selected"><Vote size={17} /> ĐANG CHỌN</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="vote-controls">
+                    <button
+                      className={`vote-abstain ${selectedVoteTarget === null ? "is-selected" : ""}`}
+                      disabled={secondsLeft === 0 || !game.connected}
+                      type="button"
+                      aria-pressed={selectedVoteTarget === null}
+                      onClick={() => setSelectedVoteTarget(null)}
+                    >Bỏ phiếu trắng</button>
+                    <div className="vote-confirm-actions">
+                      {selectedVoteTarget !== undefined && (
+                        <button
+                          className="button button-outline vote-cancel"
+                          disabled={voteSubmitting}
+                          type="button"
+                          onClick={() => setSelectedVoteTarget(room.ownHasVoted ? room.ownVote : undefined)}
+                        >HỦY LỰA CHỌN</button>
+                      )}
+                      <button
+                        className="button button-primary vote-confirm"
+                        disabled={
+                          selectedVoteTarget === undefined ||
+                          voteSubmitting ||
+                          secondsLeft === 0 ||
+                          (room.ownHasVoted && room.ownVote === selectedVoteTarget) ||
+                          !game.connected
+                        }
+                        type="button"
+                        onClick={() => void confirmVote()}
+                      >
+                        <Vote size={17} /> {voteSubmitting ? "ĐANG GỬI..." : room.ownHasVoted ? "CẬP NHẬT PHIẾU" : "XÁC NHẬN BỎ PHIẾU"}
                       </button>
-                    ))}
+                    </div>
                   </div>
-                  <button className="abstain-button" type="button" onClick={() => void game.vote(null)}>Bỏ phiếu trắng</button>
                 </section>
               )}
+              {room.phase !== "vote" && latestVoteResult && <VoteResultsPanel result={latestVoteResult} />}
 
               {room.phase === "day" && isHost && (
                 <div className="advance-row">
@@ -536,20 +652,6 @@ export function RoomScreen({
                 </div>
               )}
 
-              <section className="room-panel players-panel">
-                <div className="panel-heading"><div><h2>Dân làng</h2><p>{alivePlayers.length} còn sống</p></div></div>
-                <div className="players-grid game-players-grid">
-                  {room.players.map((player) => (
-                    <article className={`player-card ${player.alive ? "" : "is-dead"}`} key={player.id}>
-                      <span className="player-avatar">{player.alive ? player.avatar : <Skull size={17} />}</span>
-                      <span className="player-name">{player.name}{player.id === me.id ? " (bạn)" : ""}</span>
-                      {player.id === room.hostPlayerId && <span className="player-tag host-tag"><Crown size={11} /> Chủ phòng</span>}
-                      {room.wolfTeammateIds?.includes(player.id) && <span className="player-tag waiting-tag">Đồng đội Sói</span>}
-                      {!player.alive && player.revealedRole && <span className="player-tag waiting-tag">{formatRole(player.revealedRole)}</span>}
-                    </article>
-                  ))}
-                </div>
-              </section>
             </>
           )}
 
@@ -585,6 +687,15 @@ export function RoomScreen({
           </section>
         </aside>
       </div>
+      {showRoleReveal && role && room.phase !== "lobby" && (
+        <RoleRevealAnimation
+          role={role}
+          onConfirm={() => {
+            sessionStorage.setItem(`werewolf.role-reveal.v1:${room.code}:${me.id}`, "acknowledged");
+            setShowRoleReveal(false);
+          }}
+        />
+      )}
     </main>
   );
 }

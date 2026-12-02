@@ -5,7 +5,8 @@ import type {
   PlayerRole,
   RoleCounts,
   RolePreset,
-  RoomRules
+  RoomRules,
+  VoteResult
 } from "@werewolf/shared";
 
 export interface Player {
@@ -55,8 +56,10 @@ export interface Room {
   nightActions: Map<string, string>;
   witchActions: Map<string, WitchAction>;
   votes: Map<string, string | null>;
+  voteStartedAt: number | null;
+  voteHistory: VoteResult[];
+  wolfTargetPlayerId: string | null;
   wolfVictimPlayerId: string | null;
-  lastWolfVictimPlayerId: string | null;
   lovers: [string, string] | null;
   loversAreDifferentTeams: boolean;
   deathQueue: PendingDeath[];

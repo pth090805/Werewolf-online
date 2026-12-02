@@ -1,5 +1,107 @@
 export type GamePhase = "lobby" | "night" | "day" | "vote" | "hunter" | "ended";
-export type PlayerRole = "villager" | "wolf" | "seer" | "guard" | "witch" | "hunter" | "cupid" | "cursed";
+
+export const ROLE_DEFINITIONS = [
+  {
+    id: "wolf",
+    title: "Ma Sói",
+    englishName: "Werewolf",
+    faction: "wolves",
+    factionName: "Phe Sói",
+    description: "Ma Sói bí mật săn dân làng mỗi đêm và tìm cách chiếm ưu thế vào ban ngày.",
+    ability: "Cùng những Sói còn sống chọn một mục tiêu để tấn công trong đêm.",
+    instructions: "Trong đêm, chọn một người còn sống không thuộc phe Sói. Nếu Sói chọn các mục tiêu khác nhau, server chọn ngẫu nhiên một mục tiêu.",
+    maximum: 12,
+    illustration: "characters/wolf.svg"
+  },
+  {
+    id: "villager",
+    title: "Dân làng",
+    englishName: "Villager",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người dân bình thường, dựa vào quan sát và suy luận để tìm ra Sói.",
+    ability: "Không có kỹ năng ban đêm; tham gia thảo luận và biểu quyết.",
+    instructions: "Lắng nghe thông tin, trao đổi với mọi người vào ban ngày và bỏ phiếu tìm Ma Sói.",
+    maximum: 12,
+    illustration: "characters/villager.svg"
+  },
+  {
+    id: "seer",
+    title: "Tiên tri",
+    englishName: "Seer",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Nhà tiên tri có thể điều tra một người trong mỗi đêm.",
+    ability: "Biết mục tiêu có thuộc phe Sói hay không; kết quả chỉ mình Tiên tri nhận được.",
+    instructions: "Mỗi đêm chọn một người còn sống để điều tra. Dùng kết quả kín đáo để dẫn dắt cuộc thảo luận.",
+    maximum: 1,
+    illustration: "characters/seer.svg"
+  },
+  {
+    id: "guard",
+    title: "Bảo vệ",
+    englishName: "Bodyguard",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người canh gác bảo vệ một người khỏi đòn tấn công của Sói.",
+    ability: "Bảo vệ một người mỗi đêm, có thể chọn chính mình; không được chọn cùng mục tiêu hai đêm liên tiếp.",
+    instructions: "Chọn một người còn sống rồi xác nhận. Mục tiêu đêm trước không thể được chọn lại.",
+    maximum: 1,
+    illustration: "characters/guard.svg"
+  },
+  {
+    id: "witch",
+    title: "Phù thủy",
+    englishName: "Witch",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người giữ hai bình thuốc quyền năng, mỗi bình chỉ dùng một lần trong ván.",
+    ability: "Bình cứu ngăn mục tiêu Sói cắn chết; bình độc loại một người. Luật phòng quyết định có thể dùng cả hai cùng đêm hay không.",
+    instructions: "Chọn thuốc muốn dùng rồi xác nhận trước khi đêm kết thúc. Danh tính mục tiêu Sói được giữ kín.",
+    maximum: 1,
+    illustration: "characters/witch.svg"
+  },
+  {
+    id: "hunter",
+    title: "Thợ săn",
+    englishName: "Hunter",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Thợ săn có thể kéo theo một người bằng phát bắn cuối cùng khi chết.",
+    ability: "Khi bị loại, được chọn một người còn sống để bắn; luật phòng có thể cho phép bỏ lượt.",
+    instructions: "Khi lượt Thợ săn xuất hiện, chọn mục tiêu còn sống và xác nhận phát bắn hoặc bỏ lượt nếu được phép.",
+    maximum: 1,
+    illustration: "characters/hunter.svg"
+  },
+  {
+    id: "cupid",
+    title: "Cupid",
+    englishName: "Cupid",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Thần tình yêu kết nối hai người chơi trong đêm đầu tiên.",
+    ability: "Chọn hai người thành đôi. Nếu họ thuộc hai phe khác nhau, cặp đôi có thể thắng khi là hai người sống cuối cùng.",
+    instructions: "Trong đêm đầu, chọn hai người khác nhau và xác nhận ghép đôi theo luật phòng.",
+    maximum: 1,
+    illustration: "characters/cupid.svg"
+  },
+  {
+    id: "cursed",
+    title: "Dân làng bị nguyền",
+    englishName: "Cursed Villager",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Dân làng mang lời nguyền có thể thức tỉnh khi bị Sói tấn công.",
+    ability: "Nếu đòn cắn không bị chặn hoặc cứu, người bị nguyền hóa thành Sói thay vì chết.",
+    instructions: "Không có hành động chủ động. Vai trò và phe hiện tại chỉ được xác nhận riêng cho chính bạn.",
+    maximum: 1,
+    illustration: "characters/cursed.svg"
+  }
+] as const;
+
+export type PlayerRole = (typeof ROLE_DEFINITIONS)[number]["id"];
+export type RoleDefinition = (typeof ROLE_DEFINITIONS)[number];
+export type RoleFaction = RoleDefinition["faction"] | "neutral";
 export type ChatChannel = "lobby" | "public" | "wolves" | "dead";
 export type RolePreset = "basic" | "balanced" | "skills" | "custom";
 export type RoleCounts = Record<PlayerRole, number>;
@@ -13,7 +115,7 @@ export interface RoomRules {
 export interface WitchPrivateState {
   healAvailable: boolean;
   poisonAvailable: boolean;
-  wolfVictimPlayerId: string | null;
+  wolfAttackPending: boolean;
   canUseBothPotions: boolean;
 }
 
@@ -44,6 +146,28 @@ export interface GameEvent {
   createdAt: number;
 }
 
+export interface VoteParticipant {
+  playerId: string;
+  name: string;
+  avatar: string;
+}
+
+export interface VoteTallyEntry extends VoteParticipant {
+  votes: number;
+}
+
+export interface VoteResult {
+  day: number;
+  startedAt: number;
+  resolvedAt: number;
+  totals: VoteTallyEntry[];
+  noVotes: VoteParticipant[];
+  abstained: VoteParticipant[];
+  highestVotes: number;
+  tied: boolean;
+  eliminatedPlayerId: string | null;
+}
+
 export interface RoomSnapshot {
   code: string;
   name: string;
@@ -61,7 +185,7 @@ export interface RoomSnapshot {
   configuredRoleTotal: number;
   ownRole: PlayerRole | null;
   ownLastProtectedPlayerId?: string;
-  wolfVoteTargetPlayerId?: string;
+  wolfTargetPlayerId?: string;
   ownLoverPlayerId?: string;
   wolfTeammateIds?: string[];
   ownActionComplete: boolean;
@@ -71,7 +195,7 @@ export interface RoomSnapshot {
   ownCupidActionAvailable: boolean;
   ownVote: string | null;
   ownHasVoted: boolean;
-  votesReceived: Record<string, number>;
+  voteHistory: VoteResult[];
   ownReturned: boolean;
   returnedCount: number;
   returnRequired: number;
