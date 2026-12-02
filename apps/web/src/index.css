@@ -193,7 +193,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
 .panel-heading h2, .event-panel h2 { margin: 0; font: 400 20px Georgia, serif; }
 .panel-heading p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
-.action-panel .panel-heading p { font-size: 13px; }
+.action-panel .panel-heading p { font-size: 15px; }
 .lobby-count { color: var(--gold); font-size: 12px; }
 .players-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .player-card { min-width: 0; min-height: 128px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 12px 8px; border: 1px solid rgba(235,222,208,.1); background: rgba(255,255,255,.018); text-align: center; }
@@ -252,24 +252,24 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 .role-card { display: flex; align-items: center; gap: 16px; padding: 20px; border: 1px solid rgba(215,183,128,.24); background: radial-gradient(ellipse at 0 50%, rgba(141,41,55,.16), transparent 65%), #121018; }
 .role-card-icon { width: 48px; height: 48px; flex: 0 0 48px; display: grid; place-items: center; color: var(--gold); border: 1px solid rgba(215,183,128,.28); border-radius: 50%; }
 .role-card > div:nth-child(2) { flex: 1; }
-.role-card > div:nth-child(2) > span { color: var(--gold); font-size: 10px; letter-spacing: .15em; }
-.role-card h2 { margin: 6px 0; font: 400 21px Georgia, serif; }
-.role-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.role-card > div:nth-child(2) > span { color: var(--gold); font-size: 12px; letter-spacing: .15em; }
+.role-card h2 { margin: 7px 0; font: 400 25px Georgia, serif; }
+.role-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .role-card .lover-note { margin-top: 6px; color: #e7a5b1; }
 .action-done { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: #8fc19c; font-size: 11px; }
 .private-notice { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--gold); border: 1px solid rgba(215,183,128,.3); background: rgba(215,183,128,.07); font-size: 10px; }
 .private-notice span { flex: 1; }
 .private-notice button { color: var(--muted); border: 0; background: none; font-size: 18px; cursor: pointer; }
 .action-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.target-card { min-width: 0; min-height: 64px; display: flex; align-items: center; gap: 11px; padding: 11px; color: var(--text); border: 1px solid var(--line); background: rgba(255,255,255,.018); text-align: left; cursor: pointer; }
-.target-card > span { font-size: 20px; }
-.target-card strong { flex: 1; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; }
-.target-card strong small { display: block; margin-top: 4px; color: var(--subtle); font-size: 10px; font-weight: 400; }
+.target-card { min-width: 0; min-height: 78px; display: flex; align-items: center; gap: 13px; padding: 14px; color: var(--text); border: 1px solid var(--line); background: rgba(255,255,255,.018); text-align: left; cursor: pointer; }
+.target-card > span { font-size: 26px; }
+.target-card strong { flex: 1; overflow: hidden; font-size: 16px; font-weight: 500; text-overflow: ellipsis; }
+.target-card strong small { display: block; margin-top: 5px; color: var(--subtle); font-size: 12px; font-weight: 400; }
 .target-card > svg { color: var(--gold); flex: 0 0 auto; }
 .wolf-vote-marker { display: inline-flex; flex: 0 0 auto; color: #e7af66; }
 .target-card:hover, .target-card.is-selected { border-color: rgba(215,183,128,.6); background: rgba(215,183,128,.08); }
 .target-card:disabled, .target-card.is-disabled { cursor: not-allowed; opacity: .48; }
-.target-card > small { flex-basis: 100%; margin-left: 25px; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.target-card > small { flex-basis: 100%; margin-left: 25px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .abstain-button { margin-top: 13px; padding: 10px 0; color: var(--muted); border: 0; background: none; font-size: 11px; cursor: pointer; }
 .abstain-button:hover { color: var(--text); }
 .special-action-panel { display: grid; gap: 12px; }
@@ -282,7 +282,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 .advance-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 15px; border: 1px solid var(--line); background: rgba(255,255,255,.02); }
 .advance-row p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .advance-row .button { min-height: 48px; flex: 0 0 auto; }
-.game-players-grid .player-card { min-height: 128px; }
+.game-players-grid .player-card { min-height: 160px; gap: 9px; }
+.game-players-grid .player-avatar { width: 56px; height: 56px; font-size: 26px; }
+.game-players-grid .player-name { font-size: 16px; }
+.game-players-grid .player-tag { min-height: 20px; font-size: 13px; }
 .is-dead { opacity: .45; filter: grayscale(.85); }
 .event-panel h2 { margin-bottom: 14px; font-size: 23px; }
 .event-panel > p, .event-panel li { color: #bdb5c0; font-size: 13px; line-height: 1.65; }
