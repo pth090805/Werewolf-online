@@ -21,6 +21,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatChannel, PlayerRole } from "@werewolf/shared";
 import type { useRoomGame } from "../hooks/useRoomGame";
+import type { Theme } from "../hooks/useTheme";
 import { RoleConfigurator } from "./RoleConfigurator";
 
 type GameSession = ReturnType<typeof useRoomGame>;
@@ -103,7 +104,15 @@ function formatRole(role: PlayerRole) {
   return roleInfo[role].title;
 }
 
-export function RoomScreen({ game }: { game: GameSession }) {
+export function RoomScreen({
+  game,
+  theme,
+  onToggleTheme
+}: {
+  game: GameSession;
+  theme: Theme;
+  onToggleTheme: () => void;
+}) {
   const { room, playerId } = game;
   const [now, setNow] = useState(performance.now());
   const [showDiscussionEnded, setShowDiscussionEnded] = useState(false);
@@ -200,6 +209,15 @@ export function RoomScreen({ game }: { game: GameSession }) {
           <span className="brand-name">WEREWOLF<span>ONLINE</span></span>
         </a>
         <div className="room-top-actions">
+          <button
+            className="theme-toggle"
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
+          >
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+            <span>{theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span>
+          </button>
           <span className={`service-status service-status--${game.connected ? "online" : "offline"}`}>
             <span className="status-dot" />{game.connected ? "Đã kết nối" : "Mất kết nối"}
           </span>

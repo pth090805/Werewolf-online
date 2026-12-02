@@ -10,6 +10,7 @@ import {
   Radio,
   Shield,
   Sparkles,
+  Sun,
   Users,
   WandSparkles,
   type LucideIcon
@@ -18,6 +19,7 @@ import { useRealtime } from "./hooks/useRealtime";
 import { useRoomGame } from "./hooks/useRoomGame";
 import { RoomEntry } from "./components/RoomEntry";
 import { RoomScreen } from "./components/RoomScreen";
+import { useTheme } from "./hooks/useTheme";
 
 const highlights = [
   {
@@ -94,6 +96,7 @@ function FeatureCard({
 export default function App() {
   const { status, latency, checking, checkMessage, checkConnection } = useRealtime();
   const game = useRoomGame();
+  const { theme, toggleTheme } = useTheme();
   const [entryMode, setEntryMode] = useState<"create" | "join" | null>(null);
 
   const createRoom = async (payload: { name: string; capacity: number; playerName: string }) => {
@@ -108,7 +111,7 @@ export default function App() {
     return joined;
   };
 
-  if (game.room) return <RoomScreen game={game} />;
+  if (game.room) return <RoomScreen game={game} theme={theme} onToggleTheme={toggleTheme} />;
 
   return (
     <main id="top">
@@ -120,6 +123,15 @@ export default function App() {
             <a href="#cach-choi">Cách chơi</a>
           </nav>
           <div className="header-actions">
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+              <span>{theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span>
+            </button>
             <StatusIndicator status={status} />
             <button className="nav-cta" type="button" onClick={() => setEntryMode("join")}>
               Nhập mã phòng <ArrowRight size={15} />
