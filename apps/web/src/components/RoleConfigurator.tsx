@@ -30,7 +30,9 @@ function countsForPreset(capacity: number, preset: Exclude<RolePreset, "custom">
     cupid: 0,
     cursed: 0,
     lycan: 0,
-    medium: 0
+    medium: 0,
+    sick: 0,
+    prince: 0
   };
   if (preset === "balanced") {
     counts.guard = 1;

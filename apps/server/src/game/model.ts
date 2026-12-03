@@ -25,6 +25,7 @@ export interface Player {
   hunterShotUsed: boolean;
   hunterShotPending: boolean;
   mediumRevivalUsed: boolean;
+  princeImmunityUsed: boolean;
   returnedAfterGame: boolean;
   lastProtectedPlayerId?: string;
 }
@@ -65,6 +66,8 @@ export interface Room {
   wolfTargetPlayerId: string | null;
   wolfVictimPlayerId: string | null;
   mediumRevivalOpen: boolean;
+  wolfSkipNextNight: boolean;
+  sickPendingNightAttackIds: Set<string>;
   lovers: [string, string] | null;
   loversAreDifferentTeams: boolean;
   deathQueue: PendingDeath[];

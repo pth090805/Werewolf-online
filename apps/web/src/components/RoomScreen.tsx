@@ -445,6 +445,13 @@ function RoomScreenContent({
                           : room.ownMediumRevivalUsed ? "đã sử dụng" : "chưa sử dụng"}
                       </p>
                     )}
+                    {room.ownRole === "prince" && (
+                      <p className="medium-revival-status" role="status">
+                        Miễn nhiễm treo cổ: {!me.alive
+                          ? "không thể kích hoạt khi đã chết"
+                          : room.ownPrinceImmunityUsed ? "đã sử dụng" : "chưa sử dụng"}
+                      </p>
+                    )}
                     {room.ownLoverPlayerId && (
                       <p className="lover-note">
                         Người thương của bạn: {room.players.find((player) => player.id === room.ownLoverPlayerId)?.name ?? "đang kết nối lại"}
@@ -464,11 +471,15 @@ function RoomScreenContent({
                 </div>
               )}
 
-              {room.phase === "night" && !room.nightActionsClosed && me.alive && role && ["wolf", "seer", "guard"].includes(room.ownRole ?? "") && (
+              {room.phase === "night" && !room.nightActionsClosed && me.alive && role && ["wolf", "seer", "guard"].includes(room.ownRole ?? "") && !(room.ownRole === "wolf" && room.ownWolfAttackSkipped) && (
                 <section className="room-panel action-panel">
                   <div className="panel-heading">
                     <div><h2>{room.ownRole === "wolf" ? "Chọn nạn nhân" : room.ownRole === "seer" ? "Chọn người điều tra" : "Chọn người bảo vệ"}</h2>
-                      <p>{room.ownRole === "wolf" ? "Mục tiêu đồng bộ riêng giữa các Sói; bạn có thể đổi khi đêm vẫn đang diễn ra." : "Chỉ bạn nhìn thấy lựa chọn này."}</p></div>
+                      <p>{room.ownRole === "wolf"
+                        ? room.ownWolfAttackSkipped
+                          ? "Ma Sói mất lượt cắn trong đêm này."
+                          : "Mục tiêu đồng bộ riêng giữa các Sói; bạn có thể đổi khi đêm vẫn đang diễn ra."
+                        : "Chỉ bạn nhìn thấy lựa chọn này."}</p></div>
                   </div>
                   <div className="action-targets">
                     {(room.ownRole === "guard" ? alivePlayers : availableTargets).map((player) => {

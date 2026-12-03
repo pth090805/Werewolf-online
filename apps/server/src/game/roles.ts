@@ -23,7 +23,9 @@ const EMPTY_COUNTS: RoleCounts = {
   cupid: 0,
   cursed: 0,
   lycan: 0,
-  medium: 0
+  medium: 0,
+  sick: 0,
+  prince: 0
 };
 
 export function rolePresetCounts(capacity: number, preset: Exclude<RolePreset, "custom">): RoleCounts {
@@ -77,7 +79,7 @@ export function validateRoleCounts(counts: unknown, capacity: number, requireExa
   if (validated.wolf >= capacity) errors.push("Cần ít nhất 1 người không thuộc phe Sói.");
   if (validated.cupid > 1) errors.push("Mỗi ván chỉ có tối đa 1 Cupid.");
 
-  for (const role of ["seer", "guard", "witch", "hunter", "cursed", "lycan", "medium"] as const) {
+  for (const role of ["seer", "guard", "witch", "hunter", "cupid", "cursed", "lycan", "medium", "prince"] as const) {
     if (validated[role] > 1) errors.push(`Mỗi ván chỉ có tối đa 1 ${role}.`);
   }
 

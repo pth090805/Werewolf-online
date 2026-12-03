@@ -237,6 +237,57 @@ after(async () => {
   await new Promise((resolve) => ioServer.close(resolve));
 });
 
+test("Sick Villager skips exactly one wolf attack night", async () => {
+  const sickRoom = await createActiveRoom("Sick Night", {
+    wolf: 1, seer: 0, guard: 0, witch: 0, hunter: 0, cupid: 0, cursed: 0, lycan: 0, medium: 0,
+    sick: 1, prince: 0, villager: 4
+  });
+  const sickRoles = sickRoom.states.map((state) => state.ownRole);
+  const wolfIndex = sickRoles.indexOf("wolf");
+  const sickIndex = sickRoles.indexOf("sick");
+  assert.notEqual(wolfIndex, -1);
+  assert.notEqual(sickIndex, -1);
+  assert.equal((await request(sickRoom.sockets[wolfIndex], "game:night-action", {
+    targetPlayerId: sickRoom.playerIds[sickIndex]
+  })).ok, true);
+  const sickDay = await Promise.all(sickRoom.sockets.map((socket) =>
+    waitForState(socket, (state) => state.phase === "day")
+  ));
+  assert.equal(sickDay[0].players.find((player) => player.id === sickRoom.playerIds[sickIndex])?.alive, false);
+
+  assert.equal((await request(sickRoom.sockets[0], "game:advance")).ok, true);
+  await Promise.all(sickRoom.sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
+  for (const [index, socket] of sickRoom.sockets.entries()) {
+    if (index !== sickIndex) assert.equal((await request(socket, "game:vote", { targetPlayerId: null })).ok, true);
+  }
+  const skippedNight = await Promise.all(sickRoom.sockets.map((socket) =>
+    waitForState(socket, (state) => state.phase === "night")
+  ));
+  assert.equal(skippedNight[wolfIndex].ownWolfAttackSkipped, true, JSON.stringify(skippedNight[wolfIndex]));
+  assert.equal((await request(sickRoom.sockets[wolfIndex], "game:night-action", {
+    targetPlayerId: sickRoom.playerIds.find((id, index) => index !== wolfIndex && skippedNight[0].players.find((player) => player.id === id)?.alive)
+  })).ok, false);
+  clock.advanceBy(120000);
+  await Promise.all(sickRoom.sockets.map((socket) => waitForState(socket, (state) => state.phase === "day")));
+
+  assert.equal((await request(sickRoom.sockets[0], "game:advance")).ok, true);
+  await Promise.all(sickRoom.sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
+  for (const [index, socket] of sickRoom.sockets.entries()) {
+    if (index !== sickIndex) assert.equal((await request(socket, "game:vote", { targetPlayerId: null })).ok, true);
+  }
+  const nextNight = await Promise.all(sickRoom.sockets.map((socket) =>
+    waitForState(socket, (state) => state.phase === "night")
+  ));
+  assert.equal(nextNight[wolfIndex].ownWolfAttackSkipped, undefined);
+  const nextTargetId = sickRoom.playerIds.find((id, index) =>
+    index !== wolfIndex && index !== sickIndex && nextNight[0].players.find((player) => player.id === id)?.alive
+  );
+  assert.equal((await request(sickRoom.sockets[wolfIndex], "game:night-action", {
+    targetPlayerId: nextTargetId
+  })).ok, true);
+  for (const socket of sickRoom.sockets) socket.disconnect();
+});
+
 test("six players can complete a private-role game over realtime sockets", async () => {
   const sockets = [];
   for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());

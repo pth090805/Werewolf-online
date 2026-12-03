@@ -120,6 +120,30 @@ export const ROLE_DEFINITIONS = [
     instructions: "Kênh linh hồn chỉ dành cho bạn và người chết vào ban đêm. Khi server mở cơ hội hồi sinh, chọn người chết và xác nhận trước khi hết giờ.",
     maximum: 1,
     illustration: "characters/medium.svg"
+  },
+  {
+    id: "sick",
+    title: "Người bệnh",
+    englishName: "Sick Villager",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người dân có sức khỏe yếu; nếu bị Ma Sói cắn chết, Sói mất lượt cắn đêm tiếp theo.",
+    ability: "Bị động. Chỉ khi thực sự chết vì đòn cắn của Ma Sói, tất cả Ma Sói mất lượt cắn trong đêm tiếp theo.",
+    instructions: "Không có hành động chủ động. Hiệu ứng không kích hoạt nếu bạn được cứu, chết do nguyên nhân khác hoặc bị hồi sinh.",
+    maximum: 12,
+    illustration: "characters/sick.svg"
+  },
+  {
+    id: "prince",
+    title: "Hoàng tử",
+    englishName: "Prince",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người hoàng tộc có một lần miễn nhiễm trước biểu quyết treo cổ.",
+    ability: "Lần đầu nhận nhiều phiếu treo cổ nhất, Hoàng tử sống sót và thân phận được công khai.",
+    instructions: "Kỹ năng chỉ áp dụng với biểu quyết ban ngày và chỉ dùng một lần trong ván.",
+    maximum: 1,
+    illustration: "characters/prince.svg"
   }
 ] as const;
 
@@ -217,6 +241,7 @@ export interface VoteResult {
   highestVotes: number;
   tied: boolean;
   eliminatedPlayerId: string | null;
+  princeImmunityUsedPlayerId?: string;
 }
 
 export interface RoomSnapshot {
@@ -244,6 +269,8 @@ export interface RoomSnapshot {
   nightActionsClosed: boolean;
   ownMediumRevivalOpen: boolean;
   ownMediumRevivalUsed?: boolean;
+  ownPrinceImmunityUsed?: boolean;
+  ownWolfAttackSkipped?: boolean;
   ownWitchState?: WitchPrivateState;
   ownHunterActionPending: boolean;
   ownHunterMaySkip: boolean;

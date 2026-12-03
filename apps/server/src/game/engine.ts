@@ -16,6 +16,7 @@ export function assignPlayerRoles(players: Player[], roleCounts: Room["roleCount
     player.hunterShotUsed = false;
     player.hunterShotPending = false;
     player.mediumRevivalUsed = false;
+    player.princeImmunityUsed = false;
     player.returnedAfterGame = false;
   });
 }
@@ -28,7 +29,7 @@ export function areNightActionsComplete(room: Room) {
   const living = [...room.players.values()].filter((player) => player.alive);
   const wolvesActed = living
     .filter((player) => player.role === "wolf")
-    .every((player) => room.nightActions.has(player.id));
+    .every((player) => room.wolfSkipNextNight || room.nightActions.has(player.id));
   const seerAndGuardActed = living
     .filter((player) => player.role === "seer" || player.role === "guard")
     .every((player) => room.nightActions.has(player.id));
