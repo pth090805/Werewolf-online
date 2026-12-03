@@ -9,6 +9,11 @@ import type {
   RoleCounts,
   RolePreset,
   RoomRules,
+  VoiceDescription,
+  VoiceIceCandidate,
+  VoiceMicrophoneState,
+  VoiceParticipantState,
+  VoiceSignalPayload,
   VoteParticipant,
   VoteResult,
 } from "@werewolf/shared";
@@ -134,6 +139,8 @@ export class RoomManager {
       capacity: roomCapacity,
       hostPlayerId: player.id,
       players: new Map([[player.id, player]]),
+      voiceParticipants: new Map(),
+      voiceLastUpdatedAt: new Map(),
       phase: "lobby",
       day: 0,
       rolePreset: "basic",
@@ -517,6 +524,108 @@ export class RoomManager {
     return { ok: true as const };
   }
 
+  updateVoiceState(socket: Socket, microphoneInput: unknown, speakingInput: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    if (
+      !["off", "on", "blocked", "error"].includes(microphoneInput as string) ||
+      typeof speakingInput !== "boolean"
+    ) {
+      return this.failure("Trạng thái micro không hợp lệ.");
+    }
+
+    const { room, player } = found;
+    const microphone = microphoneInput as VoiceMicrophoneState;
+    const speaking = microphone === "on" && speakingInput;
+    const current = room.voiceParticipants.get(player.id);
+    if (current?.microphone === microphone && current.speaking === speaking) return { ok: true as const };
+
+    const now = this.clock.now();
+    const previousUpdateAt = room.voiceLastUpdatedAt.get(player.id);
+    if (previousUpdateAt !== undefined && now - previousUpdateAt < 60) {
+      return this.failure("Hãy đợi trước khi cập nhật trạng thái voice tiếp theo.");
+    }
+    const state: VoiceParticipantState = { playerId: player.id, microphone, speaking };
+    room.voiceParticipants.set(player.id, state);
+    room.voiceLastUpdatedAt.set(player.id, now);
+    this.io.to(room.code).emit("voice:state", state);
+    return { ok: true as const };
+  }
+
+  relayVoiceSignal(socket: Socket, payload: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    if (!payload || typeof payload !== "object") return this.failure("Dữ liệu kết nối voice không hợp lệ.");
+
+    const value = payload as Record<string, unknown>;
+    if (typeof value.targetPlayerId !== "string" || value.targetPlayerId === found.player.id) {
+      return this.failure("Người nhận voice không hợp lệ.");
+    }
+    const target = found.room.players.get(value.targetPlayerId);
+    if (!target?.online) return this.failure("Người chơi không còn kết nối trong phòng.");
+
+    const hasDescription = value.description !== undefined;
+    const hasCandidate = value.candidate !== undefined;
+    if (hasDescription === hasCandidate) return this.failure("Tín hiệu voice không hợp lệ.");
+
+    let signal: VoiceSignalPayload;
+    if (hasDescription) {
+      const description = value.description as Record<string, unknown> | null;
+      if (
+        !description ||
+        (description.type !== "offer" && description.type !== "answer") ||
+        typeof description.sdp !== "string" ||
+        description.sdp.length === 0 ||
+        description.sdp.length > 16_000
+      ) {
+        return this.failure("Mô tả kết nối voice không hợp lệ.");
+      }
+      signal = {
+        targetPlayerId: target.id,
+        description: { type: description.type, sdp: description.sdp } as VoiceDescription,
+      };
+    } else {
+      const candidate = value.candidate as Record<string, unknown> | null;
+      if (
+        !candidate ||
+        typeof candidate.candidate !== "string" ||
+        candidate.candidate.length > 2_048 ||
+        (candidate.sdpMid !== undefined &&
+          candidate.sdpMid !== null &&
+          (typeof candidate.sdpMid !== "string" || candidate.sdpMid.length > 256)) ||
+        (candidate.sdpMLineIndex !== undefined &&
+          candidate.sdpMLineIndex !== null &&
+          (!Number.isInteger(candidate.sdpMLineIndex) || (candidate.sdpMLineIndex as number) < 0)) ||
+        (candidate.usernameFragment !== undefined &&
+          candidate.usernameFragment !== null &&
+          (typeof candidate.usernameFragment !== "string" || candidate.usernameFragment.length > 256))
+      ) {
+        return this.failure("Ứng viên kết nối voice không hợp lệ.");
+      }
+      signal = {
+        targetPlayerId: target.id,
+        candidate: {
+          candidate: candidate.candidate,
+          ...(candidate.sdpMid === undefined ? {} : { sdpMid: candidate.sdpMid as string | null }),
+          ...(candidate.sdpMLineIndex === undefined
+            ? {}
+            : { sdpMLineIndex: candidate.sdpMLineIndex as number | null }),
+          ...(candidate.usernameFragment === undefined
+            ? {}
+            : { usernameFragment: candidate.usernameFragment as string | null }),
+        } as VoiceIceCandidate,
+      };
+    }
+
+    const targetSocket = this.io.sockets.sockets.get(target.socketId);
+    if (!targetSocket?.connected) return this.failure("Người chơi không còn kết nối voice.");
+    targetSocket.emit("voice:signal", {
+      ...signal,
+      fromPlayerId: found.player.id,
+    });
+    return { ok: true as const };
+  }
+
   sendChat(socket: Socket, channel: unknown, text: unknown) {
     const found = this.findPlayer(socket);
     if (!found) return this.failure("Bạn chưa ở trong phòng.");
@@ -586,6 +695,7 @@ export class RoomManager {
     const found = this.findPlayer(socket);
     if (!found) return { ok: true as const };
     const { room, player } = found;
+    this.clearVoiceState(room, player.id);
     socket.leave(room.code);
     this.playerRooms.delete(socket.id);
     socket.data.roomCode = undefined;
@@ -593,6 +703,8 @@ export class RoomManager {
 
     if (room.phase === "ended" || room.phase === "lobby") {
       room.players.delete(player.id);
+      room.voiceParticipants.delete(player.id);
+      room.voiceLastUpdatedAt.delete(player.id);
       room.returnedPlayerIds.delete(player.id);
       this.transferHostIfNeeded(room);
       if (room.players.size === 0) {
@@ -632,6 +744,7 @@ export class RoomManager {
     const found = this.findPlayer(socket);
     if (!found) return;
     const { room, player } = found;
+    this.clearVoiceState(room, player.id);
     player.online = false;
     this.playerRooms.delete(socket.id);
     socket.data.roomCode = undefined;
@@ -938,11 +1051,20 @@ export class RoomManager {
   private attachPlayer(socket: Socket, room: Room, player: Player) {
     player.socketId = socket.id;
     player.online = true;
+    room.voiceParticipants.set(player.id, { playerId: player.id, microphone: "off", speaking: false });
+    room.voiceLastUpdatedAt.delete(player.id);
     this.playerRooms.set(socket.id, room.code);
     socket.data.roomCode = room.code;
     socket.data.playerId = player.id;
     void socket.join(room.code);
     this.broadcastRoom(room);
+  }
+
+  private clearVoiceState(room: Room, playerId: string) {
+    const state: VoiceParticipantState = { playerId, microphone: "off", speaking: false };
+    room.voiceParticipants.set(playerId, state);
+    room.voiceLastUpdatedAt.delete(playerId);
+    this.io.to(room.code).emit("voice:state", state);
   }
 
   private findPlayer(socket: Socket): { room: Room; player: Player } | null {
@@ -1011,6 +1133,7 @@ export class RoomManager {
       name: room.name,
       capacity: room.capacity,
       hostPlayerId: room.hostPlayerId,
+      voiceParticipants: [...room.voiceParticipants.values()],
       phase: room.phase,
       day: room.day,
       serverTime: this.clock.now(),

@@ -114,6 +114,16 @@ export function attachRealtime(httpServer: HttpServer, clock?: RoomClock) {
       acknowledge(rooms.returnToLobby(socket));
     });
 
+    socket.on("voice:signal", (payload, acknowledge) => {
+      if (typeof acknowledge !== "function") return;
+      acknowledge(rooms.relayVoiceSignal(socket, payload));
+    });
+
+    socket.on("voice:state", (payload, acknowledge) => {
+      if (typeof acknowledge !== "function") return;
+      acknowledge(rooms.updateVoiceState(socket, payload?.microphone, payload?.speaking));
+    });
+
     socket.on("disconnect", () => {
       rooms.disconnect(socket);
     });

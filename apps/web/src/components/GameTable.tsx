@@ -11,7 +11,7 @@ export interface GameTableProps {
   wolfTargetPlayerId?: string;
   ownVoteSelection?: string | null;
   ownLoverPlayerId?: string;
-  speakingPlayerId?: string;
+  speakingPlayerIds?: string[];
   newlyDeadPlayerIds: string[];
 }
 
@@ -23,7 +23,7 @@ export function GameTable({
   wolfTargetPlayerId,
   ownVoteSelection,
   ownLoverPlayerId,
-  speakingPlayerId,
+  speakingPlayerIds = [],
   newlyDeadPlayerIds
 }: GameTableProps) {
   const seatCount = players.length;
@@ -56,7 +56,7 @@ export function GameTable({
             isOwnVoteSelection={player.alive && player.id === ownVoteSelection}
             isOwnLover={player.alive && (player.id === ownLoverPlayerId || (player.id === selfPlayerId && !!ownLoverPlayerId))}
             isNewlyDead={newlyDeadPlayerIds.includes(player.id)}
-            isSpeaking={player.id === speakingPlayerId}
+            isSpeaking={speakingPlayerIds.includes(player.id)}
             style={seatStyle}
           />
         );

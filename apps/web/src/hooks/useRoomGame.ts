@@ -10,6 +10,7 @@ import type {
   RoomSnapshot,
   ServerToClientEvents
 } from "@werewolf/shared";
+import { useRoomVoice } from "./useRoomVoice";
 
 type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 type SessionInfo = { code: string; token: string; playerId: string };
@@ -18,6 +19,7 @@ const socketUrl = import.meta.env.VITE_SOCKET_URL || window.location.origin;
 
 export function useRoomGame() {
   const socketRef = useRef<GameSocket | null>(null);
+  const [socketInstance, setSocketInstance] = useState<GameSocket | null>(null);
   const [connected, setConnected] = useState(false);
   const [room, setRoom] = useState<RoomSnapshot | null>(null);
   const [roomReceivedAt, setRoomReceivedAt] = useState<number | null>(null);
@@ -36,6 +38,7 @@ export function useRoomGame() {
       "/"
     );
     socketRef.current = socket;
+    setSocketInstance(socket);
     socket.on("connect", () => {
       setConnected(true);
       try {
@@ -81,6 +84,7 @@ export function useRoomGame() {
 
     return () => {
       socketRef.current = null;
+      setSocketInstance(null);
       socket.disconnect();
     };
   }, [acceptRoom]);
@@ -233,6 +237,7 @@ export function useRoomGame() {
       socket.timeout(5000).emit("game:return-lobby", (error, result) => acknowledge(error, result))
     );
   const dismissPrivateNotice = () => setPrivateNotice(null);
+  const voice = useRoomVoice(socketInstance, room, playerId, connected);
 
   return {
     connected,
@@ -241,6 +246,7 @@ export function useRoomGame() {
     playerId,
     error,
     privateNotice,
+    voice,
     createRoom,
     joinRoom,
     leaveRoom,

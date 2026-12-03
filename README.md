@@ -26,6 +26,7 @@ packages/
 - Chat sảnh, chat Sói ban đêm, chat công khai và chat người chết được giới hạn phía server.
 - Kết quả cho phép người chơi quay lại cùng sảnh; ván mới chỉ mở khi toàn bộ thành viên còn trong phòng đã xác nhận.
 - Kết nối lại bằng session trong `sessionStorage` (không lưu vai trò bí mật ở trình duyệt).
+- Voice dùng kết nối WebRTC trực tiếp giữa các trình duyệt, báo hiệu qua Socket.IO đã xác thực theo phòng; micro mặc định tắt, loa và âm lượng từng người được điều khiển riêng trên thiết bị người nghe.
 - API kiểm tra trạng thái tại `GET /api/health`; CORS giới hạn theo `ALLOWED_ORIGINS`.
 
 ### Luật mặc định của vai trò mới
@@ -66,6 +67,12 @@ Mở [http://localhost:5173](http://localhost:5173). Frontend chạy ở cổng 
 Để thử trên một máy, mở nhiều cửa sổ trình duyệt riêng (hoặc dùng máy khác trong cùng mạng); mỗi cửa sổ tham gia bằng một tên khác nhau. Mọi cửa sổ cần truy cập được cùng một backend.
 
 Để thiết bị khác trong cùng Wi-Fi truy cập máy dev, thêm origin Vite đang hiển thị dưới `Network` vào `ALLOWED_ORIGINS` trong `.env` (cùng với `http://localhost:5173`, phân tách bằng dấu phẩy), rồi khởi động lại backend. Đây chỉ là truy cập trong mạng nội bộ, chưa phải triển khai Internet công khai.
+
+### Voice
+
+Trong phòng, bật **Micro** để xin quyền truy cập; micro tắt mặc định và sẽ tự tắt khi mất kết nối hoặc rời phòng. **Loa** chỉ tắt tiếng đầu ra trên thiết bị của bạn. Mở danh sách voice để chỉnh âm lượng từng người và xem trạng thái kết nối/micro/đang nói. Trình duyệt cần HTTPS (hoặc localhost) và quyền micro để gửi âm thanh.
+
+Voice hiện dùng WebRTC mesh với STUN miễn phí để các trình duyệt thử kết nối trực tiếp; Socket.IO chỉ chuyển tiếp tín hiệu cho người chơi trong cùng phòng. Một số NAT, firewall hoặc mạng công ty có thể chặn kết nối trực tiếp. Để voice hoạt động ổn định qua mọi loại mạng, cần triển khai TURN relay có thông tin xác thực an toàn; dự án hiện chưa cấu hình TURN/SFU. Kết nối mesh cũng tạo một kết nối tới mỗi người chơi khác, vì vậy tải mạng tăng theo số người bật micro.
 
 Build và kiểm tra kiểu:
 

@@ -28,6 +28,7 @@ import { RoleConfigurator } from "./RoleConfigurator";
 import { VoteResultsPanel } from "./VoteResultsPanel";
 import { GameTable } from "./GameTable";
 import { GameAudioControls, GameAudioManager, useGameAudio } from "./GameAudioManager";
+import { VoiceControlPanel } from "./VoiceControlPanel";
 
 type GameSession = ReturnType<typeof useRoomGame>;
 
@@ -405,6 +406,9 @@ function RoomScreenContent({
                 wolfTargetPlayerId={room.wolfTargetPlayerId}
                 ownVoteSelection={room.phase === "vote" && typeof selectedVoteTarget === "string" ? selectedVoteTarget : undefined}
                 ownLoverPlayerId={room.ownLoverPlayerId}
+                speakingPlayerIds={Object.values(game.voice.participantStates)
+                  .filter((state) => state.speaking && state.microphone === "on")
+                  .map((state) => state.playerId)}
                 newlyDeadPlayerIds={newlyDeadPlayerIds}
               />
 
@@ -687,6 +691,12 @@ function RoomScreenContent({
           </section>
         </aside>
       </div>
+      <VoiceControlPanel
+        players={room.players}
+        playerId={me.id}
+        connected={game.connected}
+        voice={game.voice}
+      />
       {showRoleReveal && role && room.phase !== "lobby" && (
         <RoleRevealAnimation
           role={role}

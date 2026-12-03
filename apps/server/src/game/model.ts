@@ -6,6 +6,7 @@ import type {
   RoleCounts,
   RolePreset,
   RoomRules,
+  VoiceParticipantState,
   VoteResult
 } from "@werewolf/shared";
 
@@ -46,6 +47,8 @@ export interface Room {
   capacity: number;
   hostPlayerId: string;
   players: Map<string, Player>;
+  voiceParticipants: Map<string, VoiceParticipantState>;
+  voiceLastUpdatedAt: Map<string, number>;
   phase: GamePhase;
   day: number;
   phaseEndsAt: number | null;

@@ -35,7 +35,7 @@ export function PlayerSeat({
     isOwnVoteSelection && player.alive ? "is-own-vote-selection" : "",
     isOwnLover && player.alive ? "is-own-lover" : "",
     isNewlyDead ? "is-newly-dead" : "",
-    isSpeaking && player.alive ? "is-speaking" : ""
+    isSpeaking ? "is-speaking" : ""
   ].filter(Boolean).join(" ");
 
   return (
@@ -49,7 +49,7 @@ export function PlayerSeat({
         {player.avatar}
         {!player.alive && <span className="game-seat-skull"><Skull size={15} /></span>}
         {player.isHost && <span className="game-seat-host" aria-label="Chủ phòng"><Crown size={12} /></span>}
-        {isSpeaking && <span className="game-seat-microphone" aria-label="Đang nói"><Mic size={12} /></span>}
+        {isSpeaking && <span className="game-seat-microphone" aria-label="Đang nói" title="Đang nói"><Mic size={12} /></span>}
       </span>
       <strong className="game-seat-name" title={player.name}>{player.name}</strong>
       <span className="game-seat-status">{player.alive ? "CÒN SỐNG" : "ĐÃ CHẾT"}</span>

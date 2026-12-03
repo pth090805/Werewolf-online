@@ -119,6 +119,33 @@ export interface WitchPrivateState {
   canUseBothPotions: boolean;
 }
 
+export type VoiceMicrophoneState = "off" | "on" | "blocked" | "error";
+
+export interface VoiceParticipantState {
+  playerId: string;
+  microphone: VoiceMicrophoneState;
+  speaking: boolean;
+}
+
+export interface VoiceDescription {
+  type: "offer" | "answer";
+  sdp: string;
+}
+
+export interface VoiceIceCandidate {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+}
+
+export type VoiceSignalPayload = {
+  targetPlayerId: string;
+} & (
+  | { description: VoiceDescription; candidate?: never }
+  | { candidate: VoiceIceCandidate; description?: never }
+);
+
 export interface PlayerView {
   id: string;
   name: string;
@@ -174,6 +201,7 @@ export interface RoomSnapshot {
   capacity: number;
   hostPlayerId: string;
   players: PlayerView[];
+  voiceParticipants: VoiceParticipantState[];
   phase: GamePhase;
   day: number;
   phaseEndsAt: number | null;
@@ -257,10 +285,20 @@ export interface ClientToServerEvents {
     acknowledge: (result: CommandResult) => void
   ) => void;
   "game:return-lobby": (acknowledge: (result: CommandResult) => void) => void;
+  "voice:signal": (
+    payload: VoiceSignalPayload,
+    acknowledge: (result: CommandResult) => void
+  ) => void;
+  "voice:state": (
+    payload: { microphone: VoiceMicrophoneState; speaking: boolean },
+    acknowledge: (result: CommandResult) => void
+  ) => void;
 }
 
 export interface ServerToClientEvents {
   "room:state": (room: RoomSnapshot) => void;
   "chat:message": (message: ChatMessage) => void;
   "game:private": (payload: { message: string }) => void;
+  "voice:signal": (payload: VoiceSignalPayload & { fromPlayerId: string }) => void;
+  "voice:state": (state: VoiceParticipantState) => void;
 }

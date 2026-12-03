@@ -12,6 +12,8 @@ const clients = [];
 const latestStates = new Map();
 const privateMessages = new Map();
 const chatMessages = new Map();
+const voiceStates = new Map();
+const voiceSignals = new Map();
 
 class ManualClock {
   constructor(now) {
@@ -103,6 +105,16 @@ async function connectClient() {
     const messages = chatMessages.get(socket.id) ?? [];
     messages.push(message);
     chatMessages.set(socket.id, messages);
+  });
+  socket.on("voice:state", (state) => {
+    const states = voiceStates.get(socket.id) ?? [];
+    states.push(state);
+    voiceStates.set(socket.id, states);
+  });
+  socket.on("voice:signal", (signal) => {
+    const signals = voiceSignals.get(socket.id) ?? [];
+    signals.push(signal);
+    voiceSignals.set(socket.id, signals);
   });
 
   await new Promise((resolve, reject) => {
@@ -805,8 +817,10 @@ test("living wolves see and can revise their shared target without exposing it t
 
   const nightStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "night")));
   const wolfIndices = nightStates.flatMap((state, index) => state.ownRole === "wolf" ? [index] : []);
+  const seerIndex = nightStates.findIndex((state) => state.ownRole === "seer");
+  const guardIndex = nightStates.findIndex((state) => state.ownRole === "guard");
   const targetIndices = nightStates.flatMap((state, index) =>
-    !wolfIndices.includes(index) ? [index] : []
+    !wolfIndices.includes(index) && index !== seerIndex && index !== guardIndex ? [index] : []
   );
   assert.equal(wolfIndices.length, 2);
   assert.ok(targetIndices.length >= 2);
@@ -841,8 +855,6 @@ test("living wolves see and can revise their shared target without exposing it t
   assert.equal(liveStates[witchIndex].ownWitchState.wolfAttackPending, true);
   assert.equal("wolfVictimPlayerId" in liveStates[witchIndex].ownWitchState, false);
 
-  const seerIndex = nightStates.findIndex((state) => state.ownRole === "seer");
-  const guardIndex = nightStates.findIndex((state) => state.ownRole === "guard");
   assert.equal((await request(sockets[seerIndex], "game:night-action", { targetPlayerId: targetB })).ok, true);
   assert.equal((await request(sockets[guardIndex], "game:night-action", { targetPlayerId: targetB })).ok, true);
   assert.equal((await request(sockets[witchIndex], "game:witch-action", {
@@ -1013,4 +1025,74 @@ test("voting out a hunter publishes the tally before the hunter action", async (
     waitForState(socket, (state) => state.phase === "ended" || state.phase === "night")
   ));
   assert.ok(aftermath.every((state) => state.voteHistory.length === 1));
+});
+
+test("voice signalling is restricted to room members and voice state resets on disconnect", async () => {
+  const host = await connectClient();
+  const guest = await connectClient();
+  const outsider = await connectClient();
+  const created = await request(host, "room:create", {
+    name: "Voice Security",
+    capacity: 6,
+    playerName: "Voice Host"
+  });
+  assert.equal(created.ok, true);
+  const hostId = created.value.playerId;
+  const joined = await request(guest, "room:join", { code: created.value.room.code, playerName: "Voice Guest" });
+  assert.equal(joined.ok, true);
+  const guestId = joined.value.playerId;
+  assert.deepEqual(
+    joined.value.room.voiceParticipants.map((state) => [state.playerId, state.microphone, state.speaking]),
+    [[hostId, "off", false], [guestId, "off", false]]
+  );
+
+  const unauthorized = await request(outsider, "voice:signal", {
+    targetPlayerId: hostId,
+    description: { type: "offer", sdp: "test-sdp" }
+  });
+  assert.equal(unauthorized.ok, false);
+
+  const malformed = await request(guest, "voice:signal", {
+    targetPlayerId: hostId,
+    description: { type: "offer", sdp: "test-sdp" },
+    candidate: { candidate: "candidate" }
+  });
+  assert.equal(malformed.ok, false);
+
+  const receivedSignal = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out waiting for relayed voice signal.")), 3000);
+    host.once("voice:signal", (signal) => {
+      clearTimeout(timer);
+      resolve(signal);
+    });
+  });
+  assert.equal((await request(guest, "voice:signal", {
+    targetPlayerId: hostId,
+    description: { type: "offer", sdp: "test-sdp" }
+  })).ok, true);
+  assert.deepEqual(await receivedSignal, {
+    targetPlayerId: hostId,
+    description: { type: "offer", sdp: "test-sdp" },
+    fromPlayerId: guestId
+  });
+
+  const receivedVoiceState = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Timed out waiting for voice state.")), 3000);
+    host.once("voice:state", (state) => {
+      clearTimeout(timer);
+      resolve(state);
+    });
+  });
+  assert.equal((await request(guest, "voice:state", { microphone: "on", speaking: true })).ok, true);
+  assert.deepEqual(await receivedVoiceState, { playerId: guestId, microphone: "on", speaking: true });
+
+  guest.disconnect();
+  const disconnectedState = await waitForState(
+    host,
+    (state) => !state.players.find((player) => player.id === guestId)?.online
+  );
+  assert.deepEqual(
+    disconnectedState.voiceParticipants.find((state) => state.playerId === guestId),
+    { playerId: guestId, microphone: "off", speaking: false }
+  );
 });
