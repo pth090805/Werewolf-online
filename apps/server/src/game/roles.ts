@@ -4,7 +4,7 @@ import { ROLE_DEFINITIONS, type PlayerRole, type RoleCounts, type RolePreset, ty
 export const ROLE_LIST: PlayerRole[] = ROLE_DEFINITIONS.map(({ id }) => id);
 
 export function isRolePreset(value: unknown): value is RolePreset {
-  return value === "basic" || value === "balanced" || value === "skills" || value === "custom";
+  return value === "classic" || value === "balanced" || value === "special" || value === "custom";
 }
 
 export const DEFAULT_ROOM_RULES: RoomRules = {
@@ -21,7 +21,9 @@ const EMPTY_COUNTS: RoleCounts = {
   witch: 0,
   hunter: 0,
   cupid: 0,
-  cursed: 0
+  cursed: 0,
+  lycan: 0,
+  medium: 0
 };
 
 export function rolePresetCounts(capacity: number, preset: Exclude<RolePreset, "custom">): RoleCounts {
@@ -32,9 +34,9 @@ export function rolePresetCounts(capacity: number, preset: Exclude<RolePreset, "
   if (preset === "balanced") {
     counts.guard = 1;
     counts.hunter = 1;
-  } else if (preset === "skills") {
-    counts.witch = 1;
-    counts.hunter = 1;
+  } else if (preset === "special") {
+    counts.lycan = 1;
+    counts.medium = 1;
   }
 
   counts.villager = capacity - ROLE_LIST.reduce((total, role) => total + counts[role], 0);
@@ -42,7 +44,7 @@ export function rolePresetCounts(capacity: number, preset: Exclude<RolePreset, "
 }
 
 export function defaultRoleCounts(capacity: number) {
-  return rolePresetCounts(capacity, "basic");
+  return rolePresetCounts(capacity, "classic");
 }
 
 export function validateCapacity(capacity: unknown, playerCount = 0): string[] {
@@ -59,21 +61,23 @@ export function validateRoleCounts(counts: unknown, capacity: number, requireExa
   if (!counts || typeof counts !== "object" || Array.isArray(counts)) return ["Cấu hình vai trò không hợp lệ."];
   const candidate = counts as Partial<Record<PlayerRole, unknown>>;
   const errors: string[] = [];
+  const validated = { ...EMPTY_COUNTS };
 
   for (const role of ROLE_LIST) {
-    const count = candidate[role];
+    const count = candidate[role] === undefined ? 0 : candidate[role];
     if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > capacity) {
       errors.push(`Số lượng ${role} phải là số nguyên từ 0 đến ${capacity}.`);
+    } else {
+      validated[role] = count;
     }
   }
   if (errors.length) return errors;
 
-  const validated = candidate as RoleCounts;
   if (validated.wolf < 1) errors.push("Cấu hình phải có ít nhất 1 Ma Sói.");
   if (validated.wolf >= capacity) errors.push("Cần ít nhất 1 người không thuộc phe Sói.");
   if (validated.cupid > 1) errors.push("Mỗi ván chỉ có tối đa 1 Cupid.");
 
-  for (const role of ["seer", "guard", "witch", "hunter", "cursed"] as const) {
+  for (const role of ["seer", "guard", "witch", "hunter", "cursed", "lycan", "medium"] as const) {
     if (validated[role] > 1) errors.push(`Mỗi ván chỉ có tối đa 1 ${role}.`);
   }
 

@@ -196,6 +196,14 @@ export function useRoomGame() {
         (error, result) => acknowledge(error, result)
       )
     );
+  const mediumRevive = (targetPlayerId: string | null) =>
+    runCommand((socket, acknowledge) =>
+      socket.timeout(5000).emit(
+        "game:medium-revive",
+        { targetPlayerId },
+        (error, result) => acknowledge(error, result)
+      )
+    );
   const witchAction = (save: boolean, poisonTargetPlayerId: string | null) =>
     runCommand((socket, acknowledge) =>
       socket.timeout(5000).emit(
@@ -254,6 +262,7 @@ export function useRoomGame() {
     updateSettings,
     startGame,
     nightAction,
+    mediumRevive,
     witchAction,
     cupidPair,
     hunterAction,

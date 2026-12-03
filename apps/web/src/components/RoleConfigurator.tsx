@@ -13,10 +13,10 @@ interface RoleConfiguratorProps {
 }
 
 const presetNames: Record<RolePreset, string> = {
-  basic: "Cơ bản",
-  balanced: "Cân bằng",
-  skills: "Nhiều kỹ năng",
-  custom: "Tùy chỉnh"
+  classic: "Classic",
+  balanced: "Balanced",
+  special: "Special",
+  custom: "Custom"
 };
 
 function countsForPreset(capacity: number, preset: Exclude<RolePreset, "custom">): RoleCounts {
@@ -28,14 +28,16 @@ function countsForPreset(capacity: number, preset: Exclude<RolePreset, "custom">
     witch: 0,
     hunter: 0,
     cupid: 0,
-    cursed: 0
+    cursed: 0,
+    lycan: 0,
+    medium: 0
   };
   if (preset === "balanced") {
     counts.guard = 1;
     counts.hunter = 1;
-  } else if (preset === "skills") {
-    counts.witch = 1;
-    counts.hunter = 1;
+  } else if (preset === "special") {
+    counts.lycan = 1;
+    counts.medium = 1;
   }
   counts.villager =
     capacity - Object.entries(counts).reduce((total, [role, count]) => total + (role === "villager" ? 0 : count), 0);

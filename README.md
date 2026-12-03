@@ -18,12 +18,14 @@ packages/
 - Trang chủ responsive, tạo phòng và tham gia bằng mã 6 ký tự.
 - Sảnh chờ realtime: danh sách người chơi, trạng thái sẵn sàng, chat và quyền chủ phòng.
 - Sức chứa cấu hình được từ 6 đến 12; chỉ bắt đầu khi đủ chính xác số người đã chọn, mọi người trực tuyến/sẵn sàng và số vai trò khớp sức chứa.
-- HOST chọn bộ vai trò Cơ bản, Cân bằng, Nhiều kỹ năng hoặc Tùy chỉnh; mọi thay đổi được xác thực và đồng bộ từ server.
-- Tám vai trò: Dân làng, Ma Sói, Tiên tri, Bảo vệ, Phù thủy, Thợ săn, Cupid và Dân làng bị nguyền.
+- HOST chọn bộ vai trò Classic, Balanced, Special hoặc Custom; mọi thay đổi được xác thực và đồng bộ từ server.
+- Mười vai trò: Dân làng, Ma Sói, Tiên tri, Bảo vệ, Phù thủy, Thợ săn, Cupid, Dân làng bị nguyền, Người hóa sói và Thầy đồng.
 - Đêm: mỗi Sói chọn một mục tiêu; nếu các lựa chọn Sói hòa nhau, server chọn ngẫu nhiên một mục tiêu và chỉ xử lý một đòn cắn. Tiên tri điều tra riêng tư, Bảo vệ che chở, Phù thủy cứu/độc và Cupid ghép đôi đêm đầu. Trong pha biểu quyết, chỉ Sói còn sống thấy mũi tên đánh dấu mục tiêu Sói đã chọn.
-- Dân làng bị nguyền hóa Sói nếu bị Sói tấn công mà không được bảo vệ/cứu; Thợ săn có thể bắn khi chết; hiệu ứng tình nhân và điều kiện thắng được xử lý trên server.
+- Người hóa sói luôn thuộc phe Dân, nhưng Tiên tri nhận kết quả Ma Sói; họ không tham gia chat Sói hoặc tính là Sói khi xét thắng. Dân làng bị nguyền vẫn hóa Sói nếu bị tấn công mà không được bảo vệ/cứu.
+- Thầy đồng trò chuyện với toàn bộ người chết trong kênh linh hồn ban đêm và có 15 giây để hồi sinh một người sau khi xử lý tử vong/Thợ săn của đêm, trước khi server kiểm tra chiến thắng. Người chết giữ nguyên role và kỹ năng; kỹ năng đã dùng được giữ qua reconnect.
+- Thợ săn có thể bắn khi chết; hiệu ứng tình nhân và điều kiện thắng được xử lý trên server.
 - Ban ngày có 5 phút thảo luận theo deadline của server, đồng hồ đồng bộ qua timestamp khi kết nối lại; hết giờ tự chuyển sang biểu quyết kín có tổng phiếu realtime, hòa phiếu không loại ai.
-- Chat sảnh, chat Sói ban đêm, chat công khai và chat người chết được giới hạn phía server.
+- Chat sảnh, chat Sói ban đêm, chat công khai, chat người chết và kênh linh hồn ban đêm được giới hạn người nhận phía server.
 - Kết quả cho phép người chơi quay lại cùng sảnh; ván mới chỉ mở khi toàn bộ thành viên còn trong phòng đã xác nhận.
 - Kết nối lại bằng session trong `sessionStorage` (không lưu vai trò bí mật ở trình duyệt).
 - Voice dùng kết nối WebRTC trực tiếp giữa các trình duyệt, báo hiệu qua Socket.IO đã xác thực theo phòng; micro mặc định tắt, loa và âm lượng từng người được điều khiển riêng trên thiết bị người nghe.

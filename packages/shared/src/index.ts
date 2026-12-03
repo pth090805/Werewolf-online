@@ -96,14 +96,38 @@ export const ROLE_DEFINITIONS = [
     instructions: "Không có hành động chủ động. Vai trò và phe hiện tại chỉ được xác nhận riêng cho chính bạn.",
     maximum: 1,
     illustration: "characters/cursed.svg"
+  },
+  {
+    id: "lycan",
+    title: "Người hóa sói",
+    englishName: "Lycan",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người hóa sói vẫn trung thành với dân làng, dù phép soi của Tiên tri nhận diện họ là Ma Sói.",
+    ability: "Không có kỹ năng chủ động. Luôn thuộc phe Dân làng và không được Ma Sói xem là đồng đội.",
+    instructions: "Tiên tri sẽ nhận kết quả Ma Sói khi soi bạn. Bạn vẫn thắng cùng dân làng, không chat hoặc phối hợp với Ma Sói.",
+    maximum: 1,
+    illustration: "characters/lycan.svg"
+  },
+  {
+    id: "medium",
+    title: "Thầy đồng",
+    englishName: "Medium",
+    faction: "village",
+    factionName: "Phe Dân",
+    description: "Người kết nối với linh hồn người đã khuất để tìm cách cứu ngôi làng.",
+    ability: "Mỗi đêm trò chuyện riêng với người đã chết. Một lần mỗi ván, hồi sinh một người chết sau khi đêm được phân giải.",
+    instructions: "Kênh linh hồn chỉ dành cho bạn và người chết vào ban đêm. Khi server mở cơ hội hồi sinh, chọn người chết và xác nhận trước khi hết giờ.",
+    maximum: 1,
+    illustration: "characters/medium.svg"
   }
 ] as const;
 
 export type PlayerRole = (typeof ROLE_DEFINITIONS)[number]["id"];
 export type RoleDefinition = (typeof ROLE_DEFINITIONS)[number];
 export type RoleFaction = RoleDefinition["faction"] | "neutral";
-export type ChatChannel = "lobby" | "public" | "wolves" | "dead";
-export type RolePreset = "basic" | "balanced" | "skills" | "custom";
+export type ChatChannel = "lobby" | "public" | "wolves" | "dead" | "spirits";
+export type RolePreset = "classic" | "balanced" | "special" | "custom";
 export type RoleCounts = Record<PlayerRole, number>;
 
 export interface RoomRules {
@@ -217,6 +241,9 @@ export interface RoomSnapshot {
   ownLoverPlayerId?: string;
   wolfTeammateIds?: string[];
   ownActionComplete: boolean;
+  nightActionsClosed: boolean;
+  ownMediumRevivalOpen: boolean;
+  ownMediumRevivalUsed?: boolean;
   ownWitchState?: WitchPrivateState;
   ownHunterActionPending: boolean;
   ownHunterMaySkip: boolean;
@@ -265,6 +292,10 @@ export interface ClientToServerEvents {
   "game:start": (acknowledge: (result: CommandResult) => void) => void;
   "game:night-action": (
     payload: { targetPlayerId: string },
+    acknowledge: (result: CommandResult) => void
+  ) => void;
+  "game:medium-revive": (
+    payload: { targetPlayerId: string | null },
     acknowledge: (result: CommandResult) => void
   ) => void;
   "game:witch-action": (

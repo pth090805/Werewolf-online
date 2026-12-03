@@ -50,6 +50,7 @@ const PHASE_DURATION_MS: Partial<Record<GamePhase, number>> = {
   vote: 30_000,
   hunter: 30_000,
 };
+const MEDIUM_REVIVAL_WINDOW_MS = 15_000;
 const WITCH_ACTION_EMPTY: WitchAction = { save: false, poisonTargetId: null };
 const WOLF_TEAM_ROLES = new Set<PlayerRole>(
   ROLE_DEFINITIONS.filter((role) => role.faction === "wolves").map((role) => role.id)
@@ -109,6 +110,7 @@ function makePlayer(socket: Socket, displayName: string, token: string): Player 
     witchPoisonAvailable: false,
     hunterShotUsed: false,
     hunterShotPending: false,
+    mediumRevivalUsed: false,
     returnedAfterGame: false,
   };
 }
@@ -143,7 +145,7 @@ export class RoomManager {
       voiceLastUpdatedAt: new Map(),
       phase: "lobby",
       day: 0,
-      rolePreset: "basic",
+      rolePreset: "classic",
       roleCounts: defaultRoleCounts(roomCapacity),
       rules: { ...DEFAULT_ROOM_RULES },
       messages: [],
@@ -155,6 +157,7 @@ export class RoomManager {
       voteHistory: [],
       wolfTargetPlayerId: null,
       wolfVictimPlayerId: null,
+      mediumRevivalOpen: false,
       lovers: null,
       loversAreDifferentTeams: false,
       deathQueue: [],
@@ -268,7 +271,13 @@ export class RoomManager {
       rules?: unknown;
     };
     const rawRules = settings.rules;
-    if (!settings.roleCounts || !isRoomRules(rawRules) || !isRolePreset(settings.rolePreset)) {
+    if (
+      !settings.roleCounts ||
+      typeof settings.roleCounts !== "object" ||
+      Array.isArray(settings.roleCounts) ||
+      !isRoomRules(rawRules) ||
+      !isRolePreset(settings.rolePreset)
+    ) {
       return this.failure("Cấu hình phòng không hợp lệ.");
     }
     const rolePreset = settings.rolePreset;
@@ -276,26 +285,28 @@ export class RoomManager {
     const errors = validateCapacity(settings.capacity);
     if (typeof settings.capacity !== "number") return this.failure(errors[0] ?? "Sức chứa không hợp lệ.");
     if (room.players.size > settings.capacity) errors.push("Số người hiện tại vượt quá sức chứa mới.");
-    errors.push(...validateRoleCounts(settings.roleCounts, settings.capacity, false));
+    const rawCounts = settings.roleCounts as Partial<RoleCounts>;
+    const roleCounts: RoleCounts = {
+      villager: rawCounts.villager === undefined ? 0 : rawCounts.villager,
+      wolf: rawCounts.wolf === undefined ? 0 : rawCounts.wolf,
+      seer: rawCounts.seer === undefined ? 0 : rawCounts.seer,
+      guard: rawCounts.guard === undefined ? 0 : rawCounts.guard,
+      witch: rawCounts.witch === undefined ? 0 : rawCounts.witch,
+      hunter: rawCounts.hunter === undefined ? 0 : rawCounts.hunter,
+      cupid: rawCounts.cupid === undefined ? 0 : rawCounts.cupid,
+      cursed: rawCounts.cursed === undefined ? 0 : rawCounts.cursed,
+      lycan: rawCounts.lycan === undefined ? 0 : rawCounts.lycan,
+      medium: rawCounts.medium === undefined ? 0 : rawCounts.medium,
+    };
+    errors.push(...validateRoleCounts(roleCounts, settings.capacity, false));
     if (rolePreset !== "custom") {
       const expectedCounts = rolePresetCounts(settings.capacity, rolePreset);
-      if (!sameRoleCounts(settings.roleCounts as RoleCounts, expectedCounts)) {
+      if (!sameRoleCounts(roleCounts, expectedCounts)) {
         errors.push("Số lượng vai trò không khớp với bộ vai trò đã chọn.");
       }
     }
     if (errors.length) return this.failure(errors[0]);
 
-    const rawCounts = settings.roleCounts as RoleCounts;
-    const roleCounts: RoleCounts = {
-      villager: rawCounts.villager,
-      wolf: rawCounts.wolf,
-      seer: rawCounts.seer,
-      guard: rawCounts.guard,
-      witch: rawCounts.witch,
-      hunter: rawCounts.hunter,
-      cupid: rawCounts.cupid,
-      cursed: rawCounts.cursed,
-    };
     const rules: RoomRules = {
       witchCanUseBothPotions: rawRules.witchCanUseBothPotions,
       cupidCanChooseSelf: rawRules.cupidCanChooseSelf,
@@ -347,6 +358,7 @@ export class RoomManager {
     room.voteHistory = [];
     room.wolfTargetPlayerId = null;
     room.wolfVictimPlayerId = null;
+    room.mediumRevivalOpen = false;
     room.lovers = null;
     room.loversAreDifferentTeams = false;
     room.deathQueue = [];
@@ -370,6 +382,7 @@ export class RoomManager {
     if (!found) return this.failure("Bạn chưa ở trong phòng.");
     const { room, player } = found;
     if (room.phase !== "night") return this.failure("Hiện không phải ban đêm.");
+    if (room.mediumRevivalOpen) return this.failure("Lượt hành động ban đêm đã kết thúc.");
     if (!player.alive) return this.failure("Người đã chết không thể dùng kỹ năng.");
     if (!["wolf", "seer", "guard"].includes(player.role ?? "")) {
       return this.failure("Vai trò của bạn không có hành động này.");
@@ -397,8 +410,9 @@ export class RoomManager {
       if (this.allLivingWolvesActed(room)) room.wolfVictimPlayerId = room.wolfTargetPlayerId;
     }
     if (player.role === "seer") {
-      const result =
-        target.role === "wolf" ? "thuộc phe Sói" : "không thuộc phe Sói";
+      const result = target.role === "wolf" || target.role === "lycan"
+        ? "thuộc phe Sói"
+        : "không thuộc phe Sói";
       this.io.to(player.socketId).emit("game:private", {
         message: `${target.displayName} ${result}.`,
       });
@@ -408,11 +422,43 @@ export class RoomManager {
     return { ok: true as const };
   }
 
+  mediumRevive(socket: Socket, targetPlayerId: unknown) {
+    const found = this.findPlayer(socket);
+    if (!found) return this.failure("Bạn chưa ở trong phòng.");
+    const { room, player } = found;
+    if (!player.alive || player.role !== "medium") {
+      return this.failure("Chỉ Thầy đồng còn sống mới có thể hồi sinh.");
+    }
+    if (player.mediumRevivalUsed) return this.failure("Bạn đã sử dụng kỹ năng hồi sinh trong ván này.");
+    if (room.phase !== "night" || !room.mediumRevivalOpen) {
+      return this.failure("Hiện chưa đến lượt hồi sinh của Thầy đồng.");
+    }
+
+    if (targetPlayerId === null) {
+      room.mediumRevivalOpen = false;
+      this.clearTimer(room.code);
+      this.completeNight(room);
+      return { ok: true as const };
+    }
+    if (typeof targetPlayerId !== "string") return this.failure("Người chơi cần hồi sinh không hợp lệ.");
+    const target = room.players.get(targetPlayerId);
+    if (!target || target.alive) return this.failure("Chỉ có thể hồi sinh người chơi đã chết.");
+
+    target.alive = true;
+    player.mediumRevivalUsed = true;
+    room.mediumRevivalOpen = false;
+    this.clearTimer(room.code);
+    this.addEvent(room, `${target.displayName} đã được hồi sinh.`);
+    this.completeNight(room);
+    return { ok: true as const };
+  }
+
   witchAction(socket: Socket, save: unknown, poisonTargetId: unknown) {
     const found = this.findPlayer(socket);
     if (!found) return this.failure("Bạn chưa ở trong phòng.");
     const { room, player } = found;
     if (room.phase !== "night") return this.failure("Hiện không phải ban đêm.");
+    if (room.mediumRevivalOpen) return this.failure("Lượt hành động ban đêm đã kết thúc.");
     if (!player.alive || player.role !== "witch") {
       return this.failure("Chỉ Phù thủy còn sống mới có thể dùng thuốc.");
     }
@@ -445,6 +491,7 @@ export class RoomManager {
     const found = this.findPlayer(socket);
     if (!found) return this.failure("Bạn chưa ở trong phòng.");
     const { room, player } = found;
+    if (room.mediumRevivalOpen) return this.failure("Lượt hành động ban đêm đã kết thúc.");
     if (room.phase !== "night" || room.day !== 0) {
       return this.failure("Cupid chỉ có thể ghép đôi trong đêm đầu tiên.");
     }
@@ -630,7 +677,7 @@ export class RoomManager {
     const found = this.findPlayer(socket);
     if (!found) return this.failure("Bạn chưa ở trong phòng.");
     const { room, player } = found;
-    if (!["lobby", "public", "wolves", "dead"].includes(channel as string) || typeof text !== "string") {
+    if (!["lobby", "public", "wolves", "dead", "spirits"].includes(channel as string) || typeof text !== "string") {
       return this.failure("Tin nhắn không hợp lệ.");
     }
     const chatChannel = channel as ChatChannel;
@@ -945,22 +992,32 @@ export class RoomManager {
     room.resumePhase = null;
     room.resumeRemainingMs = null;
 
+    if (continuation === "finish-night") {
+      const medium = this.findLivingRole(room, "medium");
+      const hasDeadPlayers = [...room.players.values()].some((player) => !player.alive);
+      if (medium && !medium.mediumRevivalUsed && hasDeadPlayers) {
+        room.phase = "night";
+        room.mediumRevivalOpen = true;
+        room.wolfTargetPlayerId = null;
+        room.wolfVictimPlayerId = null;
+        this.schedule(room, MEDIUM_REVIVAL_WINDOW_MS, () => {
+          if (!room.mediumRevivalOpen) return;
+          room.mediumRevivalOpen = false;
+          this.completeNight(room);
+        });
+        this.broadcastRoom(room);
+        return;
+      }
+      this.completeNight(room);
+      return;
+    }
+
     const winner = determineWinner(room);
     if (winner) {
       this.endGame(room, winner);
       return;
     }
 
-    if (continuation === "finish-night") {
-      room.phase = "day";
-      room.day += 1;
-      room.wolfTargetPlayerId = null;
-      room.wolfVictimPlayerId = null;
-      this.addEvent(room, `Ngày ${room.day} bắt đầu.`);
-      this.schedule(room, PHASE_DURATION_MS.day!, () => this.beginVote(room));
-      this.broadcastRoom(room);
-      return;
-    }
     if (continuation === "begin-night") {
       this.beginNight(room);
       return;
@@ -970,6 +1027,22 @@ export class RoomManager {
       this.resumePhaseTimer(room, resumePhase, resumeRemainingMs);
       this.broadcastRoom(room);
     }
+  }
+
+  private completeNight(room: Room) {
+    room.mediumRevivalOpen = false;
+    const winner = determineWinner(room);
+    if (winner) {
+      this.endGame(room, winner);
+      return;
+    }
+    room.phase = "day";
+    room.day += 1;
+    room.wolfTargetPlayerId = null;
+    room.wolfVictimPlayerId = null;
+    this.addEvent(room, `Ngày ${room.day} bắt đầu.`);
+    this.schedule(room, PHASE_DURATION_MS.day!, () => this.beginVote(room));
+    this.broadcastRoom(room);
   }
 
   private resumePhaseTimer(room: Room, phase: GamePhase, remainingMs: number | null) {
@@ -986,6 +1059,8 @@ export class RoomManager {
 
   private beginNight(room: Room) {
     room.phase = "night";
+    room.mediumRevivalOpen = false;
+    room.messages = room.messages.filter((message) => message.channel !== "spirits");
     room.nightActions.clear();
     room.witchActions.clear();
     room.votes.clear();
@@ -1000,6 +1075,7 @@ export class RoomManager {
   private endGame(room: Room, winner: "village" | "wolves" | "lovers") {
     this.clearTimer(room.code);
     room.phase = "ended";
+    room.mediumRevivalOpen = false;
     room.winner = winner;
     room.phaseEndsAt = null;
     room.wolfTargetPlayerId = null;
@@ -1023,6 +1099,7 @@ export class RoomManager {
     room.votes.clear();
     room.wolfTargetPlayerId = null;
     room.wolfVictimPlayerId = null;
+    room.mediumRevivalOpen = false;
     room.lovers = null;
     room.loversAreDifferentTeams = false;
     room.deathQueue = [];
@@ -1042,6 +1119,7 @@ export class RoomManager {
       player.witchPoisonAvailable = false;
       player.hunterShotUsed = false;
       player.hunterShotPending = false;
+      player.mediumRevivalUsed = false;
       player.returnedAfterGame = false;
     }
     this.addEvent(room, "Mọi người đã quay lại sảnh. Có thể chuẩn bị ván mới.");
@@ -1100,6 +1178,9 @@ export class RoomManager {
   private canChat(room: Room, player: Player, channel: ChatChannel): boolean {
     if (channel === "lobby") return room.phase === "lobby";
     if (channel === "dead") return !player.alive || room.phase === "ended";
+    if (channel === "spirits") {
+      return room.phase === "night" && (!player.alive || player.role === "medium");
+    }
     if (channel === "wolves") {
       return room.phase === "night" && player.alive && player.role === "wolf";
     }
@@ -1109,6 +1190,9 @@ export class RoomManager {
   private canSeeMessage(room: Room, player: Player, message: ChatMessage): boolean {
     if (message.channel === "lobby") return room.phase === "lobby";
     if (message.channel === "dead") return !player.alive || room.phase === "ended";
+    if (message.channel === "spirits") {
+      return room.phase === "night" && (!player.alive || player.role === "medium");
+    }
     if (message.channel === "wolves") {
       return room.phase === "ended" || (player.alive && player.role === "wolf");
     }
@@ -1141,6 +1225,9 @@ export class RoomManager {
       roleCounts: { ...room.roleCounts },
       rules: { ...room.rules },
       configuredRoleTotal: Object.values(room.roleCounts).reduce((total, count) => total + count, 0),
+      nightActionsClosed: room.mediumRevivalOpen,
+      ownMediumRevivalOpen: room.mediumRevivalOpen && viewer.alive && viewer.role === "medium",
+      ...(viewer.role === "medium" ? { ownMediumRevivalUsed: viewer.mediumRevivalUsed } : {}),
       players: playerList.map((player) => ({
         id: player.id,
         name: player.displayName,
@@ -1197,7 +1284,7 @@ export class RoomManager {
       })),
       messages: visibleMessages,
       events: [...room.events],
-      phaseEndsAt: room.phaseEndsAt,
+      phaseEndsAt: room.mediumRevivalOpen && viewer.role !== "medium" ? null : room.phaseEndsAt,
       winner: room.winner,
     };
     return state;

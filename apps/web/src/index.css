@@ -367,6 +367,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 .role-card h2 { margin: 7px 0; font: 400 25px Georgia, serif; }
 .role-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .role-card .lover-note { margin-top: 6px; color: #e7a5b1; }
+.role-card .medium-revival-status { margin-top: 6px; color: var(--gold); font-weight: 700; }
 .action-done { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: #8fc19c; font-size: 11px; }
 .private-notice { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--gold); border: 1px solid rgba(215,183,128,.3); background: rgba(215,183,128,.07); font-size: 10px; }
 .private-notice span { flex: 1; }
@@ -740,6 +741,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 }
 :root[data-theme="light"] .role-card p,
 :root[data-theme="light"] .panel-heading p { color: var(--muted); }
+:root[data-theme="light"] .role-card .medium-revival-status { color: #7d611f; }
 :root[data-theme="light"] .game-status-panel,
 :root[data-theme="light"] .game-status-panel.night,
 :root[data-theme="light"] .game-status-panel.vote,

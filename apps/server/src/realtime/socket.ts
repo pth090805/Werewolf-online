@@ -84,6 +84,11 @@ export function attachRealtime(httpServer: HttpServer, clock?: RoomClock) {
       acknowledge(rooms.nightAction(socket, payload?.targetPlayerId));
     });
 
+    socket.on("game:medium-revive", (payload, acknowledge) => {
+      if (typeof acknowledge !== "function") return;
+      acknowledge(rooms.mediumRevive(socket, payload?.targetPlayerId));
+    });
+
     socket.on("game:witch-action", (payload, acknowledge) => {
       if (typeof acknowledge !== "function") return;
       acknowledge(rooms.witchAction(socket, payload?.save, payload?.poisonTargetPlayerId));

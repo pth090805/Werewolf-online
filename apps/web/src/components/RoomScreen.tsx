@@ -6,6 +6,7 @@ import {
   Crosshair,
   DoorOpen,
   FlaskConical,
+  Ghost,
   Heart,
   Moon,
   PawPrint,
@@ -40,7 +41,9 @@ const roleIcons: Partial<Record<PlayerRole, LucideIcon>> = {
   witch: FlaskConical,
   hunter: Crosshair,
   cupid: Heart,
-  cursed: WandSparkles
+  cursed: WandSparkles,
+  lycan: Moon,
+  medium: Ghost
 };
 
 function factionIcon(faction: RoleFaction): LucideIcon {
@@ -66,8 +69,12 @@ function phaseLabel(phase: string, day: number) {
 
 function chatChannel(room: NonNullable<GameSession["room"]>, alive: boolean): ChatChannel | null {
   if (room.phase === "lobby") return "lobby";
+  if (room.phase === "night") {
+    if (!alive) return "spirits";
+    if (room.ownRole === "medium") return "spirits";
+    if (room.ownRole === "wolf") return "wolves";
+  }
   if (!alive) return "dead";
-  if (room.phase === "night" && room.ownRole === "wolf") return "wolves";
   if (room.phase === "day") return "public";
   return null;
 }
@@ -75,6 +82,7 @@ function chatChannel(room: NonNullable<GameSession["room"]>, alive: boolean): Ch
 function channelName(channel: ChatChannel) {
   if (channel === "wolves") return "Kênh Ma Sói";
   if (channel === "dead") return "Kênh người đã chết";
+  if (channel === "spirits") return "Kênh linh hồn";
   return channel === "lobby" ? "Trò chuyện sảnh" : "Trò chuyện công khai";
 }
 
@@ -121,6 +129,7 @@ function RoomScreenContent({
   const [witchPoisonTarget, setWitchPoisonTarget] = useState<string | null>(null);
   const [cupidFirst, setCupidFirst] = useState("");
   const [cupidSecond, setCupidSecond] = useState("");
+  const [mediumRevivalTarget, setMediumRevivalTarget] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [showRoleReveal, setShowRoleReveal] = useState(false);
@@ -134,6 +143,7 @@ function RoomScreenContent({
     setWitchSave(false);
     setWitchPoisonTarget(null);
     setSelectedPlayer(null);
+    setMediumRevivalTarget(null);
   }, [room?.code, room?.day, room?.phase]);
 
   useEffect(() => {
@@ -234,6 +244,15 @@ function RoomScreenContent({
     playCue("vote");
     const target = alivePlayers.find((player) => player.id === selectedVoteTarget);
     setVoteReceipt({ avatar: target?.avatar ?? "—", name: target?.name ?? null });
+  };
+
+  const confirmMediumRevival = async () => {
+    if (!mediumRevivalTarget) return;
+    if (await game.mediumRevive(mediumRevivalTarget)) setMediumRevivalTarget(null);
+  };
+
+  const skipMediumRevival = async () => {
+    if (await game.mediumRevive(null)) setMediumRevivalTarget(null);
   };
 
   return (
@@ -419,6 +438,13 @@ function RoomScreenContent({
                     <span>{role.factionName.toLocaleUpperCase("vi")}</span>
                     <h2>Vai trò của bạn: {role.title}</h2>
                     <p>{role.description}</p>
+                    {room.ownRole === "medium" && (
+                      <p className="medium-revival-status" role="status">
+                        Kỹ năng hồi sinh: {!me.alive
+                          ? "không thể sử dụng khi bạn đã chết"
+                          : room.ownMediumRevivalUsed ? "đã sử dụng" : "chưa sử dụng"}
+                      </p>
+                    )}
                     {room.ownLoverPlayerId && (
                       <p className="lover-note">
                         Người thương của bạn: {room.players.find((player) => player.id === room.ownLoverPlayerId)?.name ?? "đang kết nối lại"}
@@ -438,7 +464,7 @@ function RoomScreenContent({
                 </div>
               )}
 
-              {room.phase === "night" && me.alive && role && ["wolf", "seer", "guard"].includes(room.ownRole ?? "") && (
+              {room.phase === "night" && !room.nightActionsClosed && me.alive && role && ["wolf", "seer", "guard"].includes(room.ownRole ?? "") && (
                 <section className="room-panel action-panel">
                   <div className="panel-heading">
                     <div><h2>{room.ownRole === "wolf" ? "Chọn nạn nhân" : room.ownRole === "seer" ? "Chọn người điều tra" : "Chọn người bảo vệ"}</h2>
@@ -475,7 +501,7 @@ function RoomScreenContent({
                 </section>
               )}
 
-              {room.phase === "night" && me.alive && room.ownRole === "witch" && room.ownWitchState && (
+              {room.phase === "night" && !room.nightActionsClosed && me.alive && room.ownRole === "witch" && room.ownWitchState && (
                 <section className="room-panel action-panel special-action-panel">
                   <div className="panel-heading">
                     <div><h2>Dùng thuốc</h2><p>
@@ -514,7 +540,7 @@ function RoomScreenContent({
                 </section>
               )}
 
-              {room.phase === "night" && room.ownCupidActionAvailable && (
+              {room.phase === "night" && !room.nightActionsClosed && room.ownCupidActionAvailable && (
                 <section className="room-panel action-panel special-action-panel">
                   <div className="panel-heading"><div><h2>Ghép đôi</h2><p>Chọn hai người sẽ cùng chia sẻ vận mệnh.</p></div></div>
                   <label className="special-select"><span>Người thứ nhất</span>
@@ -542,6 +568,44 @@ function RoomScreenContent({
                     type="button"
                     onClick={() => void game.cupidPair(cupidFirst, cupidSecond)}
                   >Xác nhận cặp đôi</button>
+                </section>
+              )}
+
+              {room.phase === "night" && room.ownMediumRevivalOpen && me.alive && (
+                <section className="room-panel action-panel special-action-panel medium-revival-panel">
+                  <div className="panel-heading">
+                    <div><h2>Hồi sinh một người</h2><p>Chọn người đã chết. Kỹ năng chỉ dùng được một lần trong ván.</p></div>
+                    {secondsLeft !== null && <span className="lobby-count">Còn {secondsLeft} giây</span>}
+                  </div>
+                  <div className="action-targets">
+                    {room.players.filter((player) => !player.alive).map((player) => (
+                      <button
+                        className={`target-card ${mediumRevivalTarget === player.id ? "is-selected" : ""}`}
+                        key={player.id}
+                        type="button"
+                        onClick={() => setMediumRevivalTarget(player.id)}
+                      >
+                        <span>{player.avatar}</span><strong>{player.name}</strong>
+                        {mediumRevivalTarget === player.id && <Check size={14} />}
+                        <small>{player.revealedRole ? formatRole(player.revealedRole) : "Đã chết"}</small>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="hunter-actions">
+                    {mediumRevivalTarget && (
+                      <>
+                        <button className="button button-outline" type="button" onClick={() => setMediumRevivalTarget(null)}>
+                          Hủy lựa chọn
+                        </button>
+                        <button className="button button-primary" type="button" onClick={() => void confirmMediumRevival()}>
+                          Xác nhận hồi sinh
+                        </button>
+                      </>
+                    )}
+                    <button className="button button-outline" type="button" onClick={() => void skipMediumRevival()}>
+                      Không hồi sinh đêm nay
+                    </button>
+                  </div>
                 </section>
               )}
 

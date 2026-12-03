@@ -15,6 +15,7 @@ export function assignPlayerRoles(players: Player[], roleCounts: Room["roleCount
     player.witchPoisonAvailable = player.role === "witch";
     player.hunterShotUsed = false;
     player.hunterShotPending = false;
+    player.mediumRevivalUsed = false;
     player.returnedAfterGame = false;
   });
 }
