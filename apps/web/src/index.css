@@ -1123,6 +1123,23 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 .phase-announcement-death { border-color: rgba(195,68,76,.58); }
 .phase-announcement-death .phase-announcement-icon { color: #e98a8d; border-color: rgba(195,68,76,.5); }
 .phase-announcement-death .phase-announcement-copy strong { color: #f0b2b1; }
+.personal-status-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; pointer-events: auto; animation: personal-status-screen 4.5s ease both; }
+.personal-status-backdrop { position: absolute; inset: 0; background: radial-gradient(circle at center, rgba(18,7,12,.48), rgba(5,4,8,.94)); backdrop-filter: blur(4px); animation: personal-status-shake .32s ease 1; }
+.personal-status-card { position: relative; width: min(430px, calc(100vw - 32px)); display: grid; justify-items: center; gap: 10px; padding: 34px 28px 24px; text-align: center; border: 1px solid rgba(195,68,76,.48); background: linear-gradient(145deg, rgba(26,12,20,.98), rgba(9,8,13,.98)); box-shadow: 0 24px 90px rgba(0,0,0,.68), inset 0 0 40px rgba(148,48,58,.08); animation: personal-status-arrive 1s cubic-bezier(.16,.84,.3,1) both; }
+.personal-status-overlay.is-revival .personal-status-card { border-color: rgba(215,183,128,.68); background: linear-gradient(145deg, rgba(20,30,28,.98), rgba(10,11,16,.98)); box-shadow: 0 24px 90px rgba(0,0,0,.68), 0 0 54px rgba(215,183,128,.12); }
+.personal-status-icon { width: 68px; height: 68px; display: grid; place-items: center; border: 1px solid rgba(214,92,99,.58); border-radius: 50%; color: #ed9a9d; background: rgba(118,35,45,.18); box-shadow: 0 0 28px rgba(199,65,75,.22); }
+.personal-status-icon svg { width: 34px; height: 34px; }
+.personal-status-overlay.is-revival .personal-status-icon { color: #e6c982; border-color: rgba(215,183,128,.62); background: rgba(215,183,128,.10); box-shadow: 0 0 34px rgba(215,183,128,.22); }
+.personal-status-card strong { font: 700 34px Georgia, serif; letter-spacing: .08em; color: #f2b0ae; text-shadow: 0 0 22px rgba(205,72,82,.42); animation: personal-status-title 1.25s ease both; }
+.personal-status-overlay.is-revival .personal-status-card strong { color: #f1d68f; text-shadow: 0 0 22px rgba(215,183,128,.38); }
+.personal-status-card p { max-width: 340px; margin: 2px 0 0; color: #ddd1d4; line-height: 1.55; font-size: 13px; }
+.personal-status-card span { color: var(--muted); font-size: 11px; letter-spacing: .06em; }
+.personal-status-card button { margin-top: 6px; min-width: 120px; min-height: 38px; color: #f4e8e8; border: 1px solid rgba(228,145,149,.38); background: rgba(112,42,52,.32); cursor: pointer; }
+.personal-status-overlay.is-revival .personal-status-card button { color: #f3e8bd; border-color: rgba(215,183,128,.45); background: rgba(139,111,50,.22); }
+@keyframes personal-status-arrive { 0% { opacity: 0; transform: scale(.82) translateY(18px); } 55% { opacity: 1; transform: scale(1.035) translateY(0); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes personal-status-title { 0% { opacity: 0; letter-spacing: .22em; transform: scale(.92); } 100% { opacity: 1; letter-spacing: .08em; transform: scale(1); } }
+@keyframes personal-status-shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 55% { transform: translateX(3px); } 80% { transform: translateX(-1px); } }
+@keyframes personal-status-screen { 0%,82% { opacity: 1; } 100% { opacity: 0; } }
 .game-audio-settings { position: relative; z-index: 10; }
 .game-audio-settings summary {
   min-height: 38px;

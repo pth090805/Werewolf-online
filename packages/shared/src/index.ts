@@ -221,6 +221,15 @@ export interface GameEvent {
   createdAt: number;
 }
 
+export type PersonalStatusCause = "wolf" | "vote" | "poison" | "special";
+export interface PersonalStatusEvent {
+  id: string;
+  kind: "death" | "revival";
+  cause: PersonalStatusCause | null;
+  roleTitle: string;
+  createdAt: number;
+}
+
 export interface VoteParticipant {
   playerId: string;
   name: string;
@@ -357,6 +366,7 @@ export interface ServerToClientEvents {
   "room:state": (room: RoomSnapshot) => void;
   "chat:message": (message: ChatMessage) => void;
   "game:private": (payload: { message: string }) => void;
+  "game:personal-status": (payload: PersonalStatusEvent) => void;
   "voice:signal": (payload: VoiceSignalPayload & { fromPlayerId: string }) => void;
   "voice:state": (state: VoiceParticipantState) => void;
 }

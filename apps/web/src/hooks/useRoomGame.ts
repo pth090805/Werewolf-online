@@ -4,6 +4,7 @@ import type {
   ChatChannel,
   ClientToServerEvents,
   CommandResult,
+  PersonalStatusEvent,
   RoleCounts,
   RolePreset,
   RoomRules,
@@ -26,6 +27,7 @@ export function useRoomGame() {
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [privateNotice, setPrivateNotice] = useState<string | null>(null);
+  const [personalStatus, setPersonalStatus] = useState<PersonalStatusEvent | null>(null);
 
   const acceptRoom = useCallback((snapshot: RoomSnapshot) => {
     setRoom(snapshot);
@@ -73,6 +75,9 @@ export function useRoomGame() {
     socket.on("room:state", acceptRoom);
     socket.on("game:private", ({ message }) => {
       setPrivateNotice(message);
+    });
+    socket.on("game:personal-status", (status) => {
+      setPersonalStatus(status);
     });
     socket.on("chat:message", (message) => {
       setRoom((current) => {
@@ -160,6 +165,7 @@ export function useRoomGame() {
     setPlayerId(null);
     setError(null);
     setPrivateNotice(null);
+    setPersonalStatus(null);
   };
 
   const runCommand = async (
@@ -245,6 +251,7 @@ export function useRoomGame() {
       socket.timeout(5000).emit("game:return-lobby", (error, result) => acknowledge(error, result))
     );
   const dismissPrivateNotice = () => setPrivateNotice(null);
+  const dismissPersonalStatus = () => setPersonalStatus(null);
   const voice = useRoomVoice(socketInstance, room, playerId, connected);
 
   return {
@@ -254,6 +261,7 @@ export function useRoomGame() {
     playerId,
     error,
     privateNotice,
+    personalStatus,
     voice,
     createRoom,
     joinRoom,
@@ -270,6 +278,7 @@ export function useRoomGame() {
     vote,
     returnToLobby,
     sendChat,
-    dismissPrivateNotice
+    dismissPrivateNotice,
+    dismissPersonalStatus
   };
 }

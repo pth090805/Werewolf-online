@@ -14,6 +14,7 @@ import type {
   VoiceMicrophoneState,
   VoiceParticipantState,
   VoiceSignalPayload,
+  PersonalStatusCause,
   VoteParticipant,
   VoteResult,
 } from "@werewolf/shared";
@@ -459,6 +460,7 @@ export class RoomManager {
     room.mediumRevivalOpen = false;
     this.clearTimer(room.code);
     this.addEvent(room, `${target.displayName} đã được hồi sinh.`);
+    this.emitPersonalStatus(room, target, "revival", null);
     this.completeNight(room);
     return { ok: true as const };
   }
@@ -956,6 +958,7 @@ export class RoomManager {
     const result = resolveDeathEffects(room, [{ playerId: player.id, cause }]);
     for (const { player: deadPlayer } of result.deaths) {
       this.addEvent(room, `${deadPlayer.displayName} đã chết.`);
+      this.emitPersonalStatus(room, deadPlayer, "death", this.personalDeathCause(cause));
     }
     room.hunterQueue.push(...result.hunters.map((hunter) => hunter.id));
     if (!room.activeHunterPlayerId && room.hunterQueue.length) {
@@ -967,8 +970,9 @@ export class RoomManager {
 
   private drainDeathQueue(room: Room) {
     const result = resolveDeathEffects(room, room.deathQueue.splice(0));
-    for (const { player } of result.deaths) {
+    for (const { player, cause } of result.deaths) {
       this.addEvent(room, `${player.displayName} đã chết.`);
+      this.emitPersonalStatus(room, player, "death", this.personalDeathCause(cause));
     }
     room.hunterQueue.push(...result.hunters.map((hunter) => hunter.id));
     if (room.hunterQueue.length) {
@@ -1206,6 +1210,32 @@ export class RoomManager {
   private allLivingWolvesActed(room: Room): boolean {
     const wolves = [...room.players.values()].filter((player) => player.alive && player.role === "wolf");
     return wolves.length > 0 && wolves.every((wolf) => room.nightActions.has(wolf.id));
+  }
+
+  private personalDeathCause(cause: string): PersonalStatusCause {
+    if (cause === "night attack") return "wolf";
+    if (cause === "vote") return "vote";
+    if (cause === "witch poison") return "poison";
+    return "special";
+  }
+
+  private emitPersonalStatus(
+    room: Room,
+    player: Player,
+    kind: "death" | "revival",
+    cause: PersonalStatusCause | null,
+  ) {
+    const roleTitle = player.role
+      ? ROLE_DEFINITIONS.find((definition) => definition.id === player.role)?.title ?? "Vai trò bí mật"
+      : "Vai trò bí mật";
+    if (!player.online || !player.socketId) return;
+    this.io.to(player.socketId).emit("game:personal-status", {
+      id: `${room.code}-${kind}-${player.id}-${this.clock.now()}`,
+      kind,
+      cause,
+      roleTitle,
+      createdAt: this.clock.now(),
+    });
   }
 
   private findLivingRole(room: Room, role: PlayerRole): Player | undefined {

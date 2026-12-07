@@ -16,6 +16,7 @@ const privateMessages = new Map();
 const chatMessages = new Map();
 const voiceStates = new Map();
 const voiceSignals = new Map();
+const personalStatuses = new Map();
 
 class ManualClock {
   constructor(now) {
@@ -102,6 +103,11 @@ async function connectClient() {
     const messages = privateMessages.get(socket.id) ?? [];
     messages.push(payload.message);
     privateMessages.set(socket.id, messages);
+  });
+  socket.on("game:personal-status", (status) => {
+    const statuses = personalStatuses.get(socket.id) ?? [];
+    statuses.push(status);
+    personalStatuses.set(socket.id, statuses);
   });
   socket.on("chat:message", (message) => {
     const messages = chatMessages.get(socket.id) ?? [];
@@ -254,6 +260,11 @@ test("Sick Villager skips exactly one wolf attack night", async () => {
     waitForState(socket, (state) => state.phase === "day")
   ));
   assert.equal(sickDay[0].players.find((player) => player.id === sickRoom.playerIds[sickIndex])?.alive, false);
+  const sickStatus = personalStatuses.get(sickRoom.sockets[sickIndex].id) ?? [];
+  assert.equal(sickStatus.filter((status) => status.kind === "death" && status.cause === "wolf").length, 1);
+  for (const [index, socket] of sickRoom.sockets.entries()) {
+    if (index !== sickIndex) assert.equal((personalStatuses.get(socket.id) ?? []).length, 0);
+  }
 
   assert.equal((await request(sickRoom.sockets[0], "game:advance")).ok, true);
   await Promise.all(sickRoom.sockets.map((socket) => waitForState(socket, (state) => state.phase === "vote")));
@@ -571,6 +582,9 @@ test("Medium spirit chat is night-private and one-time revival survives reconnec
   const dayState = await waitForState(sockets[mediumIndex], (state) => state.phase === "day");
   assert.equal(dayState.ownMediumRevivalUsed, true);
   assert.equal(dayState.players.find((player) => player.id === playerIds[victimIndex])?.alive, true);
+  assert.equal((personalStatuses.get(sockets[victimIndex].id) ?? []).some((status) =>
+    status.kind === "revival"
+  ), true);
   assert.equal(dayState.players.find((player) => player.id === playerIds[secondVictimIndex])?.alive, false);
   assert.equal(dayState.messages.some((item) => item.channel === "spirits"), false);
   assert.equal((await request(sockets[mediumIndex], "game:medium-revive", {

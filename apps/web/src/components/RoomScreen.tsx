@@ -30,6 +30,7 @@ import { VoteResultsPanel } from "./VoteResultsPanel";
 import { GameTable } from "./GameTable";
 import { GameAudioControls, GameAudioManager, useGameAudio } from "./GameAudioManager";
 import { VoiceControlPanel } from "./VoiceControlPanel";
+import { PersonalStatusOverlay } from "./PersonalStatusOverlay";
 
 type GameSession = ReturnType<typeof useRoomGame>;
 
@@ -43,7 +44,9 @@ const roleIcons: Partial<Record<PlayerRole, LucideIcon>> = {
   cupid: Heart,
   cursed: WandSparkles,
   lycan: Moon,
-  medium: Ghost
+  medium: Ghost,
+  sick: Users,
+  prince: Crown
 };
 
 function factionIcon(faction: RoleFaction): LucideIcon {
@@ -138,6 +141,11 @@ function RoomScreenContent({
     const timer = window.setInterval(() => setNow(performance.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!game.personalStatus) return;
+    playCue(game.personalStatus.kind === "revival" ? "phase" : "death");
+  }, [game.personalStatus, playCue]);
 
   useEffect(() => {
     setWitchSave(false);
@@ -781,6 +789,10 @@ function RoomScreenContent({
           }}
         />
       )}
+      <PersonalStatusOverlay
+        status={game.personalStatus}
+        onClose={game.dismissPersonalStatus}
+      />
     </main>
   );
 }
