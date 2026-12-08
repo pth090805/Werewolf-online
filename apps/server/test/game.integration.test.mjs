@@ -841,7 +841,7 @@ test("special roles resolve chains, cursed conversion, and unanimous same-room r
   assert.equal(secondDay[secondWitchIndex].ownWitchState.poisonAvailable, false);
 });
 
-test("day discussion uses one five-minute server deadline and reconnect restores its remaining time", async () => {
+test("day discussion uses one fifteen-minute server deadline and reconnect restores its remaining time", async () => {
   const sockets = [];
   for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());
   const created = await request(sockets[0], "room:create", {
@@ -879,7 +879,7 @@ test("day discussion uses one five-minute server deadline and reconnect restores
   const dayStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "day")));
   const deadline = dayStates[0].phaseEndsAt;
   assert.ok(dayStates.every((state) => state.phaseEndsAt === deadline));
-  assert.ok(dayStates.every((state) => state.phaseEndsAt - state.serverTime === 300_000));
+  assert.ok(dayStates.every((state) => state.phaseEndsAt - state.serverTime === 900_000));
 
   clock.advanceBy(73_000);
   const reconnectIndex = (wolfIndex + 1) % sockets.length;
@@ -893,9 +893,9 @@ test("day discussion uses one five-minute server deadline and reconnect restores
   assert.equal(resumed.ok, true, JSON.stringify(resumed));
   assert.equal(resumed.value.room.phase, "day");
   assert.equal(resumed.value.room.phaseEndsAt, deadline);
-  assert.equal(deadline - resumed.value.room.serverTime, 227_000);
+  assert.equal(deadline - resumed.value.room.serverTime, 827_000);
 
-  clock.advanceBy(226_999);
+  clock.advanceBy(826_999);
   assert.equal(latestStates.get(sockets[0].id).phase, "day");
   clock.advanceBy(1);
   const voteStates = await Promise.all(sockets.filter((socket) => socket.connected).map((socket) =>

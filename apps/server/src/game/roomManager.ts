@@ -47,7 +47,7 @@ import type {
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PHASE_DURATION_MS: Partial<Record<GamePhase, number>> = {
   night: 60_000,
-  day: 300_000,
+  day: 900_000,
   vote: 30_000,
   hunter: 30_000,
 };

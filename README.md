@@ -24,7 +24,7 @@ packages/
 - Người hóa sói luôn thuộc phe Dân, nhưng Tiên tri nhận kết quả Ma Sói; họ không tham gia chat Sói hoặc tính là Sói khi xét thắng. Dân làng bị nguyền vẫn hóa Sói nếu bị tấn công mà không được bảo vệ/cứu.
 - Thầy đồng trò chuyện với toàn bộ người chết trong kênh linh hồn ban đêm và có 15 giây để hồi sinh một người sau khi xử lý tử vong/Thợ săn của đêm, trước khi server kiểm tra chiến thắng. Người chết giữ nguyên role và kỹ năng; kỹ năng đã dùng được giữ qua reconnect.
 - Thợ săn có thể bắn khi chết; hiệu ứng tình nhân và điều kiện thắng được xử lý trên server.
-- Ban ngày có 5 phút thảo luận theo deadline của server, đồng hồ đồng bộ qua timestamp khi kết nối lại; hết giờ tự chuyển sang biểu quyết kín có tổng phiếu realtime, hòa phiếu không loại ai.
+- Ban ngày có 15 phút thảo luận theo deadline của server, đồng hồ đồng bộ qua timestamp khi kết nối lại; hết giờ tự chuyển sang biểu quyết kín có tổng phiếu realtime, hòa phiếu không loại ai.
 - Chat sảnh, chat Sói ban đêm, chat công khai, chat người chết và kênh linh hồn ban đêm được giới hạn người nhận phía server.
 - Kết quả cho phép người chơi quay lại cùng sảnh; ván mới chỉ mở khi toàn bộ thành viên còn trong phòng đã xác nhận.
 - Kết nối lại bằng session trong `sessionStorage` (không lưu vai trò bí mật ở trình duyệt).
