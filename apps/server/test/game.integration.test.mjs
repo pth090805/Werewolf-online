@@ -6,6 +6,45 @@ import { createApp } from "../dist/http/app.js";
 import { determineWinner } from "../dist/game/engine.js";
 import { defaultRoleCounts, rolePresetCounts } from "../dist/game/roles.js";
 import { attachRealtime } from "../dist/realtime/socket.js";
+import { RoomManager } from "../dist/game/roomManager.js";
+
+test("lover snapshots remain private through role changes, death and revival", () => {
+  const manager = new RoomManager({ sockets: { sockets: new Map() } });
+  const socket = { id: "test-lover-socket", data: {}, join() {} };
+  const created = manager.create(socket, "Partner A", 6, "Private lovers");
+  assert.equal(created.ok, true);
+  const room = manager.rooms.get(created.value.room.code);
+  const first = room.players.get(created.value.playerId);
+  const second = { ...first, id: "second", displayName: "Partner B", role: "seer" };
+  const outsider = { ...first, id: "outsider", role: "cupid" };
+  first.role = "wolf";
+  room.players.set(second.id, second);
+  room.players.set(outsider.id, outsider);
+  room.phase = "night";
+  assert.equal("ownLover" in manager.snapshot(room, first), false);
+  room.lovers = [first.id, second.id];
+  assert.equal(manager.snapshot(room, first).ownLover.role, "seer");
+  assert.equal(manager.snapshot(room, second).ownLover.role, "wolf");
+  for (const alive of [true, false]) {
+    outsider.alive = alive;
+    const state = manager.snapshot(room, outsider);
+    assert.equal("ownLover" in state, false);
+    assert.equal("ownLoverPlayerId" in state, false);
+    assert.ok(state.players.every((player) => !("revealedRole" in player)));
+  }
+  for (const role of ["cursed", "wolf", "lycan"]) {
+    second.role = role;
+    for (const alive of [false, true]) {
+      first.alive = alive;
+      second.alive = alive;
+      assert.equal(manager.snapshot(room, first).ownLover.role, role);
+    }
+  }
+  room.lovers = null;
+  assert.equal("ownLover" in manager.snapshot(room, first), false);
+  assert.equal(manager.resume({ id: "attacker", data: {} }, room.code, "invalid-token").ok, false);
+  manager.deleteRoom(room);
+});
 
 let httpServer;
 let ioServer;

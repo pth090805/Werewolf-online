@@ -276,6 +276,7 @@ export interface RoomSnapshot {
   ownLastProtectedPlayerId?: string;
   wolfTargetPlayerId?: string;
   ownLoverPlayerId?: string;
+  ownLover?: { playerId: string; name: string; avatar: string; role: PlayerRole };
   wolfTeammateIds?: string[];
   ownActionComplete: boolean;
   nightActionsClosed: boolean;

@@ -1467,3 +1467,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
   .voice-control-button, .voice-expand-button { padding-inline: 5px; font-size: 8px; }
   .voice-control-brand { letter-spacing: .08em; }
 }
+.lover-information { border: 1px solid #c76b91; background: linear-gradient(135deg, #c76b9118, transparent); }
+.lover-information h2, .lover-connection { display: flex; align-items: center; gap: 16px; }
+.lover-connection { justify-content: center; padding: 18px; color: #d66c98; }
+.lover-connection span { padding: 12px 18px; border: 1px solid currentColor; border-radius: 50%; }
+.lover-information p { margin-top: 10px; line-height: 1.6; }

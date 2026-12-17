@@ -1330,6 +1330,8 @@ export class RoomManager {
     const playerList = [...room.players.values()];
     const visibleMessages = room.messages.filter((message) => this.canSeeMessage(room, viewer, message));
     const ownLoverPlayerId = room.lovers?.find((playerId) => playerId !== viewer.id);
+    const lover = room.lovers?.includes(viewer.id) && ownLoverPlayerId
+      ? room.players.get(ownLoverPlayerId) : undefined;
     const wolfVictim = room.wolfVictimPlayerId ? room.players.get(room.wolfVictimPlayerId) : undefined;
     const state: RoomSnapshot = {
       code: room.code,
@@ -1376,6 +1378,9 @@ export class RoomManager {
         ? { wolfTargetPlayerId: room.wolfTargetPlayerId }
         : {}),
       ...(ownLoverPlayerId && room.lovers?.includes(viewer.id) ? { ownLoverPlayerId } : {}),
+      ...(lover?.role ? { ownLover: {
+        playerId: lover.id, name: lover.displayName, avatar: lover.avatar, role: lover.role
+      } } : {}),
       ownActionComplete:
         (viewer.role === "wolf" || viewer.role === "seer" || viewer.role === "guard")
           ? room.nightActions.has(viewer.id)

@@ -472,6 +472,22 @@ function RoomScreenContent({
                 </section>
               )}
 
+              {room.ownLover && (() => {
+                const partner = room.ownLover;
+                const partnerRole = getRoleInfo(partner.role);
+                return (
+                  <section className="room-panel lover-information" aria-label="Thông tin người yêu">
+                    <h2><Heart size={20} /> THÔNG TIN NGƯỜI YÊU</h2>
+                    <div className="lover-connection" aria-hidden="true"><span>{me.avatar}</span><Heart size={22} /><span>{partner.avatar}</span></div>
+                    <h3>{partner.name} · {partnerRole.title}</h3>
+                    <p><strong>{partnerRole.factionName}</strong></p>
+                    <p>{partnerRole.description}</p>
+                    <p><strong>Kỹ năng:</strong> {partnerRole.ability}</p>
+                    <p>{partnerRole.instructions}</p>
+                  </section>
+                );
+              })()}
+
               {game.privateNotice && (
                 <div className="private-notice" role="status">
                   <Shield size={16} /><span>{game.privateNotice}</span>
