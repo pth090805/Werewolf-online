@@ -46,11 +46,12 @@ import type {
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PHASE_DURATION_MS: Partial<Record<GamePhase, number>> = {
-  night: 60_000,
+  night: 120_000,
   day: 900_000,
   vote: 30_000,
   hunter: 30_000,
 };
+const WOLF_ACTION_WINDOW_MS = 90_000;
 const MEDIUM_REVIVAL_WINDOW_MS = 15_000;
 const WITCH_ACTION_EMPTY: WitchAction = { save: false, poisonTargetId: null };
 const WOLF_TEAM_ROLES = new Set<PlayerRole>(
@@ -121,6 +122,7 @@ export class RoomManager {
   private readonly rooms = new Map<string, Room>();
   private readonly playerRooms = new Map<string, string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly wolfActionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly io: Server, private readonly clock: RoomClock = systemClock) {}
 
@@ -147,6 +149,8 @@ export class RoomManager {
       voiceLastUpdatedAt: new Map(),
       phase: "lobby",
       day: 0,
+      nightStartedAt: null,
+      wolfActionsClosed: false,
       rolePreset: "classic",
       roleCounts: defaultRoleCounts(roomCapacity),
       rules: { ...DEFAULT_ROOM_RULES },
@@ -356,6 +360,8 @@ export class RoomManager {
     for (const member of room.players.values()) member.lastProtectedPlayerId = undefined;
     room.day = 0;
     room.phase = "night";
+    room.nightStartedAt = this.clock.now();
+    room.wolfActionsClosed = false;
     room.winner = null;
     room.nightActions.clear();
     room.witchActions.clear();
@@ -381,6 +387,7 @@ export class RoomManager {
     }
     this.addEvent(room, "Đêm đầu tiên bắt đầu.");
     this.schedule(room, PHASE_DURATION_MS.night!, () => this.resolveNight(room));
+    this.scheduleWolfActionClose(room);
     this.broadcastRoom(room);
     return { ok: true as const };
   }
@@ -397,6 +404,10 @@ export class RoomManager {
     }
     if (player.role === "wolf" && room.wolfSkipNextNight) {
       return this.failure("Ma Sói mất lượt cắn trong đêm này.");
+    }
+    if (player.role === "wolf" && this.wolfActionWindowExpired(room)) {
+      this.closeWolfActions(room);
+      return this.failure("Thời gian hành động của Ma Sói đã kết thúc.");
     }
     if (room.nightActions.has(player.id) && player.role !== "wolf") {
       return this.failure("Bạn đã chọn hành động trong đêm này.");
@@ -418,7 +429,9 @@ export class RoomManager {
     if (player.role === "guard") player.lastProtectedPlayerId = target.id;
     if (player.role === "wolf") {
       room.wolfTargetPlayerId = currentWolfVictim(room);
-      if (this.allLivingWolvesActed(room)) room.wolfVictimPlayerId = room.wolfTargetPlayerId;
+      if (this.allLivingWolvesActed(room)) {
+        room.wolfVictimPlayerId = room.wolfTargetPlayerId;
+      }
     }
     if (player.role === "seer") {
       const result = target.role === "wolf" || target.role === "lycan"
@@ -870,9 +883,13 @@ export class RoomManager {
       if (!room.players.get(voterId)?.alive || !targetId || !room.players.get(targetId)?.alive) continue;
       counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
     }
+    const eligibleVoters = [...room.players.values()].filter((player) => player.alive);
+    const eligibleVoterCount = eligibleVoters.length;
+    const requiredVotes = Math.floor(eligibleVoterCount / 2) + 1;
     const highest = Math.max(0, ...counts.values());
     const leaders = [...counts.entries()].filter(([, count]) => count === highest);
-    let eliminatedId = highest > 0 && leaders.length === 1 ? leaders[0][0] : null;
+    const hasMajority = highest >= requiredVotes;
+    let eliminatedId = hasMajority && leaders.length === 1 ? leaders[0][0] : null;
     let princeImmunityUsedPlayerId: string | null = null;
     if (eliminatedId) {
       const eliminated = room.players.get(eliminatedId);
@@ -884,7 +901,6 @@ export class RoomManager {
         this.broadcastRoom(room);
       }
     }
-    const eligibleVoters = [...room.players.values()].filter((player) => player.alive);
     const participant = ({ id, displayName, avatar }: Player): VoteParticipant => ({
       playerId: id,
       name: displayName,
@@ -908,6 +924,8 @@ export class RoomManager {
       noVotes,
       abstained,
       highestVotes: highest,
+      eligibleVoterCount,
+      requiredVotes,
       tied: highest > 0 && leaders.length > 1,
       eliminatedPlayerId: eliminatedId,
       ...(princeImmunityUsedPlayerId ? { princeImmunityUsedPlayerId } : {})
@@ -1097,6 +1115,8 @@ export class RoomManager {
 
   private beginNight(room: Room) {
     room.phase = "night";
+    room.nightStartedAt = this.clock.now();
+    room.wolfActionsClosed = false;
     room.mediumRevivalOpen = false;
     room.messages = room.messages.filter((message) => message.channel !== "spirits");
     room.nightActions.clear();
@@ -1107,7 +1127,38 @@ export class RoomManager {
     room.wolfVictimPlayerId = null;
     this.addEvent(room, `Đêm ${room.day} bắt đầu.`);
     this.schedule(room, PHASE_DURATION_MS.night!, () => this.resolveNight(room));
+    this.scheduleWolfActionClose(room);
     this.broadcastRoom(room);
+  }
+
+  private scheduleWolfActionClose(room: Room) {
+    this.clearWolfActionTimer(room.code);
+    const timer = this.clock.setTimeout(() => {
+      if (room.phase === "night" && !room.wolfActionsClosed) this.closeWolfActions(room);
+    }, WOLF_ACTION_WINDOW_MS);
+    timer.unref?.();
+    this.wolfActionTimers.set(room.code, timer);
+  }
+
+  private wolfActionWindowExpired(room: Room) {
+    return room.nightStartedAt !== null
+      && this.clock.now() >= room.nightStartedAt + WOLF_ACTION_WINDOW_MS;
+  }
+
+  private closeWolfActions(room: Room) {
+    if (room.phase !== "night" || room.wolfActionsClosed) return;
+    room.wolfActionsClosed = true;
+    room.wolfVictimPlayerId = room.wolfSkipNextNight ? null : currentWolfVictim(room);
+    room.wolfTargetPlayerId = room.wolfVictimPlayerId;
+    this.clearWolfActionTimer(room.code);
+    this.broadcastRoom(room);
+    if (areNightActionsComplete(room)) this.resolveNight(room);
+  }
+
+  private clearWolfActionTimer(code: string) {
+    const timer = this.wolfActionTimers.get(code);
+    if (timer) this.clock.clearTimeout(timer);
+    this.wolfActionTimers.delete(code);
   }
 
   private endGame(room: Room, winner: "village" | "wolves" | "lovers") {
@@ -1279,6 +1330,7 @@ export class RoomManager {
     const playerList = [...room.players.values()];
     const visibleMessages = room.messages.filter((message) => this.canSeeMessage(room, viewer, message));
     const ownLoverPlayerId = room.lovers?.find((playerId) => playerId !== viewer.id);
+    const wolfVictim = room.wolfVictimPlayerId ? room.players.get(room.wolfVictimPlayerId) : undefined;
     const state: RoomSnapshot = {
       code: room.code,
       name: room.name,
@@ -1298,6 +1350,9 @@ export class RoomManager {
       ...(viewer.role === "prince" ? { ownPrinceImmunityUsed: viewer.princeImmunityUsed } : {}),
       ...(viewer.role === "wolf" && viewer.alive && room.wolfSkipNextNight
         ? { ownWolfAttackSkipped: true }
+        : {}),
+      ...(viewer.role === "wolf" && viewer.alive && room.phase === "night"
+        ? { ownWolfActionClosed: room.wolfActionsClosed || this.wolfActionWindowExpired(room) }
         : {}),
       players: playerList.map((player) => ({
         id: player.id,
@@ -1335,6 +1390,7 @@ export class RoomManager {
                 healAvailable: viewer.witchHealAvailable,
                 poisonAvailable: viewer.witchPoisonAvailable,
                 wolfAttackPending: room.phase === "night" && room.wolfVictimPlayerId !== null,
+                wolfVictimName: room.phase === "night" ? wolfVictim?.displayName ?? null : null,
                 canUseBothPotions: room.rules.witchCanUseBothPotions,
               },
           }
@@ -1388,6 +1444,7 @@ export class RoomManager {
     const timer = this.timers.get(code);
     if (timer) this.clock.clearTimeout(timer);
     this.timers.delete(code);
+    this.clearWolfActionTimer(code);
   }
 
   private deleteRoom(room: Room) {

@@ -164,6 +164,7 @@ export interface WitchPrivateState {
   healAvailable: boolean;
   poisonAvailable: boolean;
   wolfAttackPending: boolean;
+  wolfVictimName: string | null;
   canUseBothPotions: boolean;
 }
 
@@ -248,6 +249,8 @@ export interface VoteResult {
   noVotes: VoteParticipant[];
   abstained: VoteParticipant[];
   highestVotes: number;
+  eligibleVoterCount: number;
+  requiredVotes: number;
   tied: boolean;
   eliminatedPlayerId: string | null;
   princeImmunityUsedPlayerId?: string;
@@ -280,6 +283,7 @@ export interface RoomSnapshot {
   ownMediumRevivalUsed?: boolean;
   ownPrinceImmunityUsed?: boolean;
   ownWolfAttackSkipped?: boolean;
+  ownWolfActionClosed?: boolean;
   ownWitchState?: WitchPrivateState;
   ownHunterActionPending: boolean;
   ownHunterMaySkip: boolean;

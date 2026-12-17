@@ -479,7 +479,7 @@ function RoomScreenContent({
                 </div>
               )}
 
-              {room.phase === "night" && !room.nightActionsClosed && me.alive && role && ["wolf", "seer", "guard"].includes(room.ownRole ?? "") && !(room.ownRole === "wolf" && room.ownWolfAttackSkipped) && (
+              {room.phase === "night" && !room.nightActionsClosed && me.alive && role && ["wolf", "seer", "guard"].includes(room.ownRole ?? "") && !(room.ownRole === "wolf" && (room.ownWolfAttackSkipped || room.ownWolfActionClosed)) && (
                 <section className="room-panel action-panel">
                   <div className="panel-heading">
                     <div><h2>{room.ownRole === "wolf" ? "Chọn nạn nhân" : room.ownRole === "seer" ? "Chọn người điều tra" : "Chọn người bảo vệ"}</h2>
@@ -516,6 +516,9 @@ function RoomScreenContent({
                       onClick={() => selectedPlayer && void game.nightAction(selectedPlayer)}
                     >Xác nhận bảo vệ</button>
                   )}
+                  {room.phase === "night" && room.ownRole === "wolf" && me.alive && room.ownWolfActionClosed && !room.ownWolfAttackSkipped && (
+                    <p className="lobby-hint">Thời gian hành động của Ma Sói đã kết thúc.</p>
+                  )}
                   {!room.ownActionComplete && <p className="lobby-hint">{room.ownRole === "guard" ? "Bạn có thể chọn chính mình. Mục tiêu đêm trước không thể được chọn lại." : "Chọn một người để hoàn tất hành động của bạn."}</p>}
                 </section>
               )}
@@ -525,7 +528,7 @@ function RoomScreenContent({
                   <div className="panel-heading">
                     <div><h2>Dùng thuốc</h2><p>
                       {room.ownWitchState.wolfAttackPending
-                        ? "Sói đã chọn mục tiêu. Danh tính được giữ kín; bạn có thể cân nhắc dùng bình cứu."
+                        ? `Người bị Sói cắn: ${room.ownWitchState.wolfVictimName ?? "chưa xác định"}.`
                         : "Đang chờ Ma Sói thống nhất mục tiêu."}
                     </p></div>
                     {room.ownActionComplete && <span className="action-done"><Check size={14} /> Đã chọn</span>}
@@ -538,6 +541,9 @@ function RoomScreenContent({
                       onChange={(event) => setWitchSave(event.target.checked)}
                     />
                     Dùng bình cứu
+                    {room.ownWitchState.wolfVictimName && (
+                      <strong className="witch-victim-name">{room.ownWitchState.wolfVictimName}</strong>
+                    )}
                   </label>
                   <label className="special-choice special-select">
                     <span>Dùng bình độc</span>

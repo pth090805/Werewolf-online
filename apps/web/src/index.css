@@ -342,6 +342,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--gold); outline-
 .room-rule-options { display: grid; gap: 9px; margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line); }
 .room-rule-options > strong { color: var(--gold); font-size: 9px; font-weight: 500; }
 .room-rule-options label, .special-choice { display: flex; align-items: center; gap: 8px; color: #c9c1cb; font-size: 9px; line-height: 1.5; }
+.witch-victim-name { margin-left: auto; color: var(--gold); font-size: 10px; }
 .room-rule-options input, .special-choice input { accent-color: var(--gold); }
 .room-rule-options input:disabled { opacity: .5; }
 .config-footnote { margin: 12px 0 0; color: var(--subtle); font-size: 8px; line-height: 1.5; }

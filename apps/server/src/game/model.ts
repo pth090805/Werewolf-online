@@ -53,6 +53,8 @@ export interface Room {
   voiceLastUpdatedAt: Map<string, number>;
   phase: GamePhase;
   day: number;
+  nightStartedAt: number | null;
+  wolfActionsClosed: boolean;
   phaseEndsAt: number | null;
   winner: "village" | "wolves" | "lovers" | null;
   roleCounts: RoleCounts;

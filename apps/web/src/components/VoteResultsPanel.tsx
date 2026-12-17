@@ -25,7 +25,8 @@ export function VoteResultsPanel({ result }: { result: VoteResult }) {
             <span className="vote-outcome-icon"><Minus size={20} /></span>
             <span>
               <small>KẾT QUẢ</small>
-              <strong>{result.tied ? "Hòa phiếu — không ai bị treo cổ" : "Không có phiếu hợp lệ — không ai bị treo cổ"}</strong>
+              <strong>{result.tied ? "Hòa phiếu — không ai bị treo cổ" : "Không có ai bị treo cổ"}</strong>
+              <small>Không có người chơi nào đạt đủ số phiếu để bị loại.</small>
             </span>
           </>
         )}
@@ -54,6 +55,8 @@ export function VoteResultsPanel({ result }: { result: VoteResult }) {
       </ol>
 
       <footer className="vote-results-footer">
+        <div><span><strong>{result.requiredVotes}</strong> phiếu cần để treo cổ</span></div>
+        <div><span><strong>{result.eligibleVoterCount}</strong> người có quyền biểu quyết</span></div>
         <div><Vote size={15} /><span><strong>{result.noVotes.length}</strong> chưa bỏ phiếu</span></div>
         <div><span className="abstain-result-mark">—</span><span><strong>{result.abstained.length}</strong> bỏ phiếu trắng</span></div>
       </footer>

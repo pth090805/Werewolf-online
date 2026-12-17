@@ -841,6 +841,51 @@ test("special roles resolve chains, cursed conversion, and unanimous same-room r
   assert.equal(secondDay[secondWitchIndex].ownWitchState.poisonAvailable, false);
 });
 
+test("night lasts up to two minutes, wolves lock at 90 seconds, and only the Witch sees the bitten name", async () => {
+  const { sockets, playerIds, states } = await createActiveRoom("Witch Bite Reveal", {
+    wolf: 2, seer: 0, guard: 0, witch: 1, hunter: 0, cupid: 0, cursed: 0, lycan: 0, medium: 0,
+    sick: 0, prince: 0, villager: 3
+  });
+  const roles = states.map((state) => state.ownRole);
+  const wolfIndices = roles.flatMap((role, index) => role === "wolf" ? [index] : []);
+  const witchIndex = roles.indexOf("witch");
+  const targetIndex = roles.findIndex((role, index) => role === "villager" && index !== 0);
+  const changedTargetIndex = roles.findIndex((role, index) => role === "villager" && index !== targetIndex);
+  assert.equal(wolfIndices.length, 2);
+  assert.notEqual(witchIndex, -1);
+  assert.notEqual(targetIndex, -1);
+  assert.ok(states.every((state) => state.phaseEndsAt - state.serverTime === 120_000));
+
+  assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", {
+    targetPlayerId: playerIds[targetIndex]
+  })).ok, true);
+  clock.advanceBy(30_000);
+  assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", {
+    targetPlayerId: playerIds[changedTargetIndex]
+  })).ok, true);
+  clock.advanceBy(60_000);
+  const witchView = await waitForState(
+    sockets[witchIndex],
+    (state) => state.phase === "night" && state.ownWitchState?.wolfVictimName !== null
+  );
+  assert.equal(witchView.ownWitchState.wolfVictimName, `Witch Bite Reveal ${changedTargetIndex + 1}`);
+  assert.equal(witchView.ownWitchState.wolfAttackPending, true);
+  for (const [index, socket] of sockets.entries()) {
+    if (index === witchIndex) continue;
+    const state = latestStates.get(socket.id);
+    assert.equal(state.ownWitchState, undefined);
+  }
+  assert.equal((await request(sockets[wolfIndices[1]], "game:night-action", {
+    targetPlayerId: playerIds[targetIndex]
+  })).ok, false);
+  assert.equal((await request(sockets[witchIndex], "game:witch-action", {
+    save: true,
+    poisonTargetPlayerId: null
+  })).ok, true);
+  const dayStates = await Promise.all(sockets.map((socket) => waitForState(socket, (state) => state.phase === "day")));
+  assert.equal(dayStates[0].players.find((player) => player.id === playerIds[changedTargetIndex])?.alive, true);
+});
+
 test("day discussion uses one fifteen-minute server deadline and reconnect restores its remaining time", async () => {
   const sockets = [];
   for (let index = 0; index < 6; index += 1) sockets.push(await connectClient());
@@ -1298,7 +1343,8 @@ test("votes at or after the server deadline are rejected and missing ballots are
   assert.equal(result.totals.find((entry) => entry.playerId === playerIds[1])?.votes, 1);
   assert.equal(result.totals.find((entry) => entry.playerId === playerIds[2])?.votes, 0);
   assert.equal(result.noVotes.length, 5);
-  assert.equal(result.eliminatedPlayerId, playerIds[1]);
+  assert.equal(result.eliminatedPlayerId, null);
+  assert.equal(result.requiredVotes, 4);
 });
 
 test("dead players cannot vote during a live ballot", async () => {
