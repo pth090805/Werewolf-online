@@ -297,6 +297,7 @@ export interface RoomSnapshot {
   returnRequired: number;
   messages: ChatMessage[];
   events: GameEvent[];
+  dayAnnouncement: string | null;
 }
 
 export type CommandResult<T = void> =

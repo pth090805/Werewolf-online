@@ -70,6 +70,7 @@ export interface Room {
   mediumRevivalOpen: boolean;
   wolfSkipNextNight: boolean;
   sickPendingNightAttackIds: Set<string>;
+  cursedConversionPlayerIds: Set<string>;
   lovers: [string, string] | null;
   loversAreDifferentTeams: boolean;
   deathQueue: PendingDeath[];
@@ -81,5 +82,6 @@ export interface Room {
   returnedPlayerIds: Set<string>;
   messages: ChatMessage[];
   events: GameEvent[];
+  dayAnnouncement: string | null;
   timer: ReturnType<typeof setTimeout> | null;
 }

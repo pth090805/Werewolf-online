@@ -439,6 +439,13 @@ function RoomScreenContent({
                 newlyDeadPlayerIds={newlyDeadPlayerIds}
               />
 
+              {room.dayAnnouncement && (
+                <div className="day-announcement" role="status" aria-live="assertive">
+                  <span className="day-announcement-label">THÔNG BÁO BUỔI SÁNG</span>
+                  <strong>{room.dayAnnouncement}</strong>
+                </div>
+              )}
+
               {role && (
                 <section className="role-card">
                   <div className="role-card-icon"><role.icon size={22} /></div>
@@ -794,14 +801,14 @@ function RoomScreenContent({
               </form>
             ) : <p className="chat-locked">Kênh trò chuyện chưa mở ở giai đoạn này.</p>}
           </section>
-        </aside>
-      </div>
       <VoiceControlPanel
         players={room.players}
         playerId={me.id}
         connected={game.connected}
         voice={game.voice}
       />
+        </aside>
+      </div>
       {showRoleReveal && role && room.phase !== "lobby" && (
         <RoleRevealAnimation
           role={role}

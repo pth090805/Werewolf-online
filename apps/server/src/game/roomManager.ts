@@ -46,12 +46,12 @@ import type {
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PHASE_DURATION_MS: Partial<Record<GamePhase, number>> = {
-  night: 120_000,
+  night: 90_000,
   day: 900_000,
   vote: 30_000,
   hunter: 30_000,
 };
-const WOLF_ACTION_WINDOW_MS = 90_000;
+const WOLF_ACTION_WINDOW_MS = 60_000;
 const MEDIUM_REVIVAL_WINDOW_MS = 15_000;
 const WITCH_ACTION_EMPTY: WitchAction = { save: false, poisonTargetId: null };
 const WOLF_TEAM_ROLES = new Set<PlayerRole>(
@@ -156,6 +156,7 @@ export class RoomManager {
       rules: { ...DEFAULT_ROOM_RULES },
       messages: [],
       events: [],
+      dayAnnouncement: null,
       nightActions: new Map(),
       witchActions: new Map(),
       votes: new Map(),
@@ -166,6 +167,7 @@ export class RoomManager {
       mediumRevivalOpen: false,
       wolfSkipNextNight: false,
       sickPendingNightAttackIds: new Set(),
+      cursedConversionPlayerIds: new Set(),
       lovers: null,
       loversAreDifferentTeams: false,
       deathQueue: [],
@@ -852,10 +854,10 @@ export class RoomManager {
       if (victim.role === "cursed") {
         if (poisonTarget?.id !== victim.id) {
           victim.role = "wolf";
+          room.cursedConversionPlayerIds.add(victim.id);
           this.io.to(victim.socketId).emit("game:private", {
             message: "Lời nguyền của bạn đã thức tỉnh: bạn thuộc phe Sói.",
           });
-          this.addEvent(room, "Không có người chết trong đêm nay.");
         }
       } else {
         deaths.push({ playerId: victim.id, cause: "night attack" });
@@ -951,6 +953,7 @@ export class RoomManager {
     if (room.phase !== "day") return;
     this.clearTimer(room.code);
     room.phase = "vote";
+    room.dayAnnouncement = null;
     room.votes.clear();
     room.voteStartedAt = this.clock.now();
     this.addEvent(room, "Thời gian biểu quyết bắt đầu.");
@@ -1096,6 +1099,14 @@ export class RoomManager {
     room.day += 1;
     room.wolfTargetPlayerId = null;
     room.wolfVictimPlayerId = null;
+    const convertedPlayers = [...room.cursedConversionPlayerIds]
+      .map((playerId) => room.players.get(playerId))
+      .filter((player): player is Player => !!player);
+    if (convertedPlayers.length) {
+      room.dayAnnouncement = "Đêm qua, một kẻ bị nguyền đã hóa thành Ma Sói.";
+      this.addEvent(room, room.dayAnnouncement);
+      room.cursedConversionPlayerIds.clear();
+    }
     this.addEvent(room, `Ngày ${room.day} bắt đầu.`);
     this.schedule(room, PHASE_DURATION_MS.day!, () => this.beginVote(room));
     this.broadcastRoom(room);
@@ -1191,6 +1202,7 @@ export class RoomManager {
     room.mediumRevivalOpen = false;
     room.wolfSkipNextNight = false;
     room.sickPendingNightAttackIds.clear();
+    room.cursedConversionPlayerIds.clear();
     room.lovers = null;
     room.loversAreDifferentTeams = false;
     room.deathQueue = [];
@@ -1420,6 +1432,7 @@ export class RoomManager {
       })),
       messages: visibleMessages,
       events: [...room.events],
+      dayAnnouncement: room.phase === "day" ? room.dayAnnouncement : null,
       phaseEndsAt: room.mediumRevivalOpen && viewer.role !== "medium" ? null : room.phaseEndsAt,
       winner: room.winner,
     };
