@@ -880,7 +880,7 @@ test("special roles resolve chains, cursed conversion, and unanimous same-room r
   assert.equal(secondDay[secondWitchIndex].ownWitchState.poisonAvailable, false);
 });
 
-test("night lasts up to two minutes, wolves lock at 90 seconds, and only the Witch sees the bitten name", async () => {
+test("night lasts up to 90 seconds, wolves lock at 60 seconds, and only the Witch sees the bitten name", async () => {
   const { sockets, playerIds, states } = await createActiveRoom("Witch Bite Reveal", {
     wolf: 2, seer: 0, guard: 0, witch: 1, hunter: 0, cupid: 0, cursed: 0, lycan: 0, medium: 0,
     sick: 0, prince: 0, villager: 3
@@ -893,7 +893,7 @@ test("night lasts up to two minutes, wolves lock at 90 seconds, and only the Wit
   assert.equal(wolfIndices.length, 2);
   assert.notEqual(witchIndex, -1);
   assert.notEqual(targetIndex, -1);
-  assert.ok(states.every((state) => state.phaseEndsAt - state.serverTime === 120_000));
+  assert.ok(states.every((state) => state.phaseEndsAt - state.serverTime === 90_000));
 
   assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", {
     targetPlayerId: playerIds[targetIndex]
@@ -902,7 +902,7 @@ test("night lasts up to two minutes, wolves lock at 90 seconds, and only the Wit
   assert.equal((await request(sockets[wolfIndices[0]], "game:night-action", {
     targetPlayerId: playerIds[changedTargetIndex]
   })).ok, true);
-  clock.advanceBy(60_000);
+  clock.advanceBy(30_000);
   const witchView = await waitForState(
     sockets[witchIndex],
     (state) => state.phase === "night" && state.ownWitchState?.wolfVictimName !== null
